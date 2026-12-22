@@ -52,10 +52,12 @@ Panel web BMS zapisuje zawsze **całą** konfigurację naraz i integracja robi t
    - podmienia w nim zmienione pola,
    - sprawdza walidację,
    - wysyła **jeden** zapis ze wszystkimi zmianami.
-4. Po zapisie konfiguracja jest odczytywana ponownie, żeby potwierdzić, że BMS przyjął wartości.
+4. Po zapisie konfiguracja jest odczytywana od razu i co **3 s**, aż BMS potwierdzi wartości.
    - Do czasu potwierdzenia HA pokazuje zapisaną wartość (nie „przeskakuje” na starą).
-   - Jeśli BMS nie potwierdzi wartości w ciągu **30 s**, HA wraca do wartości raportowanej przez BMS, a w logu pojawia się ostrzeżenie.
-5. Gdy zapis się nie uda (BMS nie odpowiada, odrzucony zapis), pojawia się powiadomienie **„LinkBMS — błąd zapisu”**, a wartości wracają do stanu z BMS.
+   - Jeśli po **30 s** BMS nadal podaje inną wartość, HA wraca do wartości z BMS i pokazuje powiadomienie **„LinkBMS — błąd zapisu”** z obiema wartościami.
+   - Jeśli BMS nie odpowiada na odczyt, pojawia się powiadomienie **„LinkBMS — zapis niepotwierdzony”**. Wynik rozstrzyga pierwszy udany odczyt.
+5. Brak odpowiedzi na sam zapis nie jest traktowany jako błąd: BMS mógł zapisać wartości, więc integracja sprawdza to jak w punkcie 4.
+6. Gdy zapisu nie da się wysłać (brak połączenia, reguła walidacji, inny BMS) albo BMS odpowie błędem, pojawia się powiadomienie **„LinkBMS — błąd zapisu”**, a HA pokazuje wartości z BMS.
 
 ## Zmiany z panelu web BMS
 

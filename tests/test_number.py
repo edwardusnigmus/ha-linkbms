@@ -1,7 +1,6 @@
 """Zapis parametrów BMS: wspólna kolejka, walidacja, potwierdzenie, błędy."""
 from __future__ import annotations
 
-import asyncio
 from datetime import timedelta
 
 import pytest
@@ -71,7 +70,7 @@ async def test_confirmation_clears(hass, aioclient_mock, setup_entry):
     c = setup_entry.runtime_data
     assert c._confirmed
     serve(aioclient_mock, config={**CONFIG, "chargeV": "3.47"})
-    c._last_config_fetch = 0
+    c._last_config_fetch = None
     await c.async_refresh()
     await hass.async_block_till_done()
     assert not c._confirmed
@@ -83,7 +82,7 @@ async def test_confirmation_timeout(hass, aioclient_mock, setup_entry, freezer, 
     await _flush(hass)
     c = setup_entry.runtime_data
     freezer.tick(31)
-    c._last_config_fetch = 0
+    c._last_config_fetch = None
     await c.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(CHARGE_V).state == "3.45"
@@ -91,10 +90,11 @@ async def test_confirmation_timeout(hass, aioclient_mock, setup_entry, freezer, 
 
 
 async def test_post_failure_reverts_and_notifies(hass, aioclient_mock, setup_entry):
+    """BMS odpowiada błędem na zapis."""
     aioclient_mock.clear_requests()
     aioclient_mock.get(f"{BASE}/data.json", json=DATA)
     aioclient_mock.get(f"{BASE}/config.json", json=CONFIG)
-    aioclient_mock.post(f"{BASE}/config", exc=asyncio.TimeoutError())
+    aioclient_mock.post(f"{BASE}/config", status=500)
     await _set(hass, CHARGE_V, 3.47)
     await _flush(hass)
     assert hass.states.get(CHARGE_V).state == "3.45"
