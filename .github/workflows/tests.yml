@@ -20,7 +20,7 @@ jobs:
         python: ["3.13", "3.14"]
     steps:
       - name: "Pobranie repozytorium"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: "Python ${{ matrix.python }}"
         uses: actions/setup-python@v7
