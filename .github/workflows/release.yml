@@ -18,7 +18,7 @@ jobs:
       contents: write
     steps:
       - name: "Pobranie repozytorium"
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: "Zgodność tagu z wersją w manifest.json"
         shell: bash
