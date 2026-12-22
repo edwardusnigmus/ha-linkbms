@@ -92,6 +92,8 @@ Gdy BMS dostanie inny adres IP (np. po wymianie routera):
 
 Encje, nazwy, historia i opcje zostają. Jeśli pod nowym adresem odpowie inny BMS albo żaden — adres się nie zmienia.
 
+ID jest sprawdzane także później, przy każdym odczycie. Gdy pod zapisanym adresem odpowie inny LinkBMS, integracja wstrzymuje odczyt, zapis i Reset i pokazuje powiadomienie — patrz [Rozwiązywanie problemów](10-rozwiazywanie-problemow.md#powiadomienie-linkbms--inne-urządzenie).
+
 ## Diagnostyka
 
 **⋮ → Pobierz diagnostykę** — plik JSON z:

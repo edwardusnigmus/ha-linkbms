@@ -5,6 +5,15 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.3 — 2026-12-22
+Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Integracja sprawdza ID BMS** przy każdym odczycie oraz przed zapisem parametrów i Resetem. Gdy pod adresem odpowie inny LinkBMS (np. po zmianie adresów w routerze):
+  - encje od razu przechodzą na „niedostępne”, bez danych z obcego urządzenia
+  - zapis i Reset nie są wysyłane
+  - pojawia się powiadomienie **„LinkBMS — inne urządzenie”**, które znika po powrocie właściwego BMS
+- Reset BMS wymaga odpowiedzi `/data.json` tuż przed wysłaniem komendy
+
 ## 1.1.2 — 2026-12-22
 Encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione

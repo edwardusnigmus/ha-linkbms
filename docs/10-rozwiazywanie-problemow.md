@@ -10,6 +10,16 @@
 
 Ten BMS (rozpoznawany po ID) jest już dodany. Zmiana adresu: **⋮ → Zmień konfigurację** — patrz [Konfiguracja](04-konfiguracja.md#zmiana-adresu-bms).
 
+## Powiadomienie „LinkBMS — inne urządzenie”
+
+Pod adresem zapisanym w integracji odpowiada LinkBMS o innym ID, np. po zmianie adresów w routerze albo gdy dwa BMS mają tę samą nazwę `bms.local`. Encje są niedostępne, a zapis parametrów i Reset wstrzymane.
+
+1. Sprawdź adres właściwego BMS: `http://<adres-bms>/data.json`, pole `id`.
+2. **LinkBMS → ⋮ → Zmień konfigurację** → właściwy adres.
+3. Zarezerwuj ten adres w routerze.
+
+Po wymianie BMS na nowy (inne ID) dodaj go jako nowe urządzenie.
+
 ## Wszystkie encje „niedostępne”
 
 BMS nie odpowiada dłużej niż 30 s (pojedyncze nieudane odczyty są pomijane). Integracja ponawia odczyt w każdym cyklu i sama wraca, gdy BMS znów odpowie.
