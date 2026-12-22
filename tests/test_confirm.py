@@ -204,3 +204,87 @@ async def test_config_read_right_after_boot(hass, aioclient_mock, mock_entry, mo
     assert await hass.config_entries.async_setup(mock_entry.entry_id)
     await hass.async_block_till_done()
     assert _state(hass) == "3.45"
+
+
+# --- Zmiana w panelu WWW w trakcie zapisu z HA ---------------------------------
+
+
+async def test_panel_changes_same_field(hass, freezer, bms):
+    await _set(hass, 3.47)
+    await _run(hass, freezer, 2)
+    bms.saved["chargeV"] = "3.42"
+    await _run(hass, freezer, 6)
+    assert not bms.posts
+    assert _state(hass) == "3.42"
+    note, = _notes(hass)
+    assert "panelu WWW" in note["title"]
+    assert "3.42" in note["message"] and "3.47" in note["message"]
+    # Ponowna zmiana, już po obejrzeniu wartości z panelu, przechodzi
+    await _set(hass, 3.47)
+    await _run(hass, freezer, 8)
+    assert float(bms.saved["chargeV"]) == 3.47
+    assert _state(hass) == "3.47" and not _notes(hass)
+
+
+async def test_panel_change_not_yet_seen_by_ha(hass, freezer, bms):
+    """Panel zmienił parametr przed zmianą w HA, ale HA jeszcze tego nie odczytał."""
+    bms.saved["chargeV"] = "3.42"
+    assert _state(hass) == "3.45"
+    await _set(hass, 3.47)
+    await _run(hass, freezer, 6)
+    assert not bms.posts and _state(hass) == "3.42" and len(_notes(hass)) == 1
+
+
+async def test_panel_changes_other_field(hass, freezer, bms):
+    await _set(hass, 3.47)
+    bms.saved["chargeCurr"] = "10.0"
+    await _run(hass, freezer, 8)
+    assert len(bms.posts) == 1
+    assert float(bms.saved["chargeV"]) == 3.47 and float(bms.saved["chargeCurr"]) == 10
+    assert _state(hass, CHARGE_CURR) == "10.0" and not _notes(hass)
+
+
+async def test_conflict_stops_whole_queue(hass, freezer, bms, setup_entry):
+    """Parametry są od siebie zależne — nie wysyłamy połowy zmian."""
+    await _set(hass, 3.47)
+    await _set(hass, 20, CHARGE_CURR)
+    bms.saved["chargeV"] = "3.42"
+    await _run(hass, freezer, 6)
+    assert not bms.posts
+    assert _state(hass, CHARGE_CURR) == str(float(CONFIG["chargeCurr"]))
+    c = setup_entry.runtime_data
+    assert not c._pending_writes and not c._known_values
+
+
+async def test_panel_sets_same_value(hass, freezer, bms):
+    """Panel i HA ustawiły to samo — cel osiągnięty, bez alarmu."""
+    await _set(hass, 3.47)
+    bms.saved["chargeV"] = "3.47"
+    await _run(hass, freezer, 8)
+    assert _state(hass) == "3.47" and not _notes(hass)
+
+
+async def test_repeated_writes_are_not_a_conflict(hass, freezer, bms, setup_entry):
+    """Kolejne zmiany tego samego pola z HA, gdy BMS pokazuje je z opóźnieniem."""
+    bms.show_delay = 7
+    for value in (3.46, 3.47, 3.48):
+        await _set(hass, value)
+        seen = await _run(hass, freezer, 6)
+        assert set(seen) == {str(value)}
+    await _run(hass, freezer, 40)
+    assert float(bms.saved["chargeV"]) == 3.48
+    assert _state(hass) == "3.48" and not _notes(hass)
+    assert not setup_entry.runtime_data._known_values
+
+
+async def test_panel_change_during_confirmation(hass, freezer, bms):
+    """Panel zmienia parametr po zapisie z HA — HA nie przywraca swojej wartości."""
+    bms.show_delay = 10
+    await _set(hass, 3.47)
+    await _run(hass, freezer, 6)
+    bms.saved["chargeV"], bms.show_at = "3.42", 0
+    await _set(hass, 20, CHARGE_CURR)
+    await _run(hass, freezer, 40)
+    assert float(bms.saved["chargeV"]) == 3.42
+    assert float(bms.saved["chargeCurr"]) == 20
+    assert _state(hass) == "3.42"

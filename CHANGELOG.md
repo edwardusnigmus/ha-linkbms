@@ -5,6 +5,13 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.9 — 2026-12-22
+Numer 1.1.8 pominięty. Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Zmiana zrobiona w panelu WWW nie jest po cichu nadpisywana.** Gdy ten sam parametr zmieniono w panelu, zanim HA wysłał swoją zmianę, zapis jest wstrzymywany, a powiadomienie podaje obie wartości
+- Gdy po zapisie BMS podaje jeszcze inną wartość niż stara i wysłana, HA pokazuje ją od razu, a nie po 30 s
+- Dokumentacja opisuje przypadek, którego nie da się wykryć: zapis z panelu w tej samej chwili co zapis z HA
+
 ## 1.1.7 — 2026-12-22
 Encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione

@@ -41,6 +41,7 @@ Encje modułów powstają przy starcie integracji. Jeśli moduł nie odpowiadał
 - Jeśli wartość wróciła po ok. 30 s, BMS odpowiadał, ale nadal podawał inną wartość. Powiadomienie **„LinkBMS — błąd zapisu”** pokazuje obie wartości, a w logu jest `not confirmed by BMS`.
 - Jeśli pojawiło się powiadomienie **„LinkBMS — błąd zapisu”**, przyczyna jest w jego treści (brak połączenia, odrzucony zapis, reguła walidacji).
 - Powiadomienie **„LinkBMS — zapis niepotwierdzony”** oznacza, że BMS nie odpowiada na odczyt parametrów. Nie wysyłaj zmiany ponownie — wynik pojawi się po pierwszym udanym odczycie.
+- Powiadomienie **„LinkBMS — parametr zmieniony w panelu WWW”** oznacza, że zapis z HA wstrzymano, żeby nie nadpisać zmiany z panelu. Ustaw wartość w HA jeszcze raz, jeśli ma obowiązywać.
 
 Opis mechanizmu: [Parametry BMS](06-parametry-bms.md#jak-działa-zapis).
 

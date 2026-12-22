@@ -49,12 +49,13 @@ Panel web BMS zapisuje zawsze **całą** konfigurację naraz i integracja robi t
 3. 4 s po ostatniej zmianie integracja:
    - pobiera aktualny `/config.json` z BMS (żeby nie nadpisać zmian zrobionych w międzyczasie w panelu web),
    - sprawdza po ID, czy to ten sam BMS,
+   - sprawdza, czy zmienianych pól nie zmieniono w międzyczasie w panelu web,
    - podmienia w nim zmienione pola,
    - sprawdza walidację,
    - wysyła **jeden** zapis ze wszystkimi zmianami.
 4. Po zapisie konfiguracja jest odczytywana od razu i co **3 s**, aż BMS potwierdzi wartości.
    - Do czasu potwierdzenia HA pokazuje zapisaną wartość (nie „przeskakuje” na starą).
-   - Jeśli po **30 s** BMS nadal podaje inną wartość, HA wraca do wartości z BMS i pokazuje powiadomienie **„LinkBMS — błąd zapisu”** z obiema wartościami.
+   - Jeśli po **30 s** BMS nadal podaje inną wartość (albo wcześniej poda jeszcze inną niż stara i wysłana), HA wraca do wartości z BMS i pokazuje powiadomienie **„LinkBMS — błąd zapisu”** z obiema wartościami.
    - Jeśli BMS nie odpowiada na odczyt, pojawia się powiadomienie **„LinkBMS — zapis niepotwierdzony”**. Wynik rozstrzyga pierwszy udany odczyt.
 5. Brak odpowiedzi na sam zapis nie jest traktowany jako błąd: BMS mógł zapisać wartości, więc integracja sprawdza to jak w punkcie 4.
 6. Gdy zapisu nie da się wysłać (brak połączenia, reguła walidacji, inny BMS) albo BMS odpowie błędem, pojawia się powiadomienie **„LinkBMS — błąd zapisu”**, a HA pokazuje wartości z BMS.
@@ -62,6 +63,16 @@ Panel web BMS zapisuje zawsze **całą** konfigurację naraz i integracja robi t
 ## Zmiany z panelu web BMS
 
 Integracja odczytuje konfigurację co 60 s — zmiana zrobiona w panelu web pojawi się w HA najpóźniej po minucie.
+
+Gdy parametry są zmieniane w panelu i w HA niemal jednocześnie:
+
+| Sytuacja | Wynik |
+|---|---|
+| W panelu zmieniono **inny** parametr | obie zmiany zostają |
+| W panelu zmieniono **ten sam** parametr, zanim HA wysłał swoją zmianę | zapis z HA jest wstrzymany (także pozostałe zmiany z tej samej kolejki), powiadomienie **„LinkBMS — parametr zmieniony w panelu WWW”** podaje obie wartości |
+| Panel zapisał konfigurację dokładnie między odczytem a zapisem z HA (zwykle ułamek sekundy) | wygrywa zapis z HA — BMS nie ma mechanizmu, który pozwoliłby to wykryć |
+
+Panel web też wysyła całą konfigurację. Strona panelu otwarta przed zmianą z HA może po zapisaniu przywrócić stare wartości, więc przed zmianą w panelu odśwież ją.
 
 ## Reset BMS
 

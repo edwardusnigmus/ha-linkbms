@@ -217,6 +217,9 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
 
         # Kolejka zapisu
         self._pending_writes: dict[str, int | float] = {}
+        # Wartości, których HA spodziewa się w BMS dla zmienianych pól: ta sprzed zmiany
+        # i te wysłane przez HA. Każda inna oznacza zmianę spoza HA (panel WWW).
+        self._known_values: dict[str, list[Any]] = {}
         self._confirmed: dict[str, tuple[int | float, float]] = {}  # field -> (value, deadline)
         self._write_lock = asyncio.Lock()
         self._cancel_write_timer: Callable[[], None] | None = None
@@ -436,12 +439,25 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             **{field: value for field, (value, _deadline) in self._confirmed.items()},
         }
 
+    def _changed_outside(self, field: str, config: dict) -> bool:
+        """BMS podaje wartość inną niż sprzed zmiany i niż wysłane przez HA."""
+        known = self._known_values.get(field)
+        reported = config.get(field)
+        if not known or _num(reported) is None:
+            return False
+        return not any(_values_equal(field, reported, value) for value in known)
+
+    def _forget_known(self, field: str) -> None:
+        if field not in self._pending_writes and field not in self._confirmed:
+            self._known_values.pop(field, None)
+
     def _store_config(self, config: dict, read_at: float) -> None:
         """
         Zapamiętaj udany odczyt /config.json i rozlicz wysłane wartości.
 
-        O odrzuceniu decyduje wyłącznie odczyt rozpoczęty po terminie —
-        brak odczytu ani stary cache nie są dowodem, że BMS nie zapisał wartości.
+        O odrzuceniu decyduje odczyt rozpoczęty po terminie albo wcześniejszy, w którym
+        BMS podaje jeszcze inną wartość (zmiana w panelu WWW, korekta w BMS).
+        Brak odczytu ani stary cache nie są dowodem, że BMS nie zapisał wartości.
         """
         self._cached_config = config
         if not self._confirmed:
@@ -451,9 +467,10 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             if _values_equal(field, config.get(field), value):
                 del self._confirmed[field]
                 _LOGGER.info("LinkBMS: %s = %s confirmed by BMS", field, value)
-            elif read_at >= deadline:
+            elif read_at >= deadline or self._changed_outside(field, config):
                 del self._confirmed[field]
                 rejected[field] = value
+            self._forget_known(field)
         if rejected:
             self._notify_rejected(rejected)
         elif not self._confirmed and not self._write_failed:
@@ -481,6 +498,8 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         if all(k in base for k in ("chargeV", "chargeVen", "dischV", "dischVen")):
             validate_config({**base, **self._pending_writes, field: value})
 
+        if field not in self._pending_writes and self._cached_config.get(field) is not None:
+            self._known_values.setdefault(field, []).append(self._cached_config[field])
         self._pending_writes[field] = value
         if self._cancel_write_timer:
             self._cancel_write_timer()
@@ -503,6 +522,7 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
                     queued = self._pending_writes.get(k)
                     if queued is v or queued == v:
                         del self._pending_writes[k]
+                    self._forget_known(k)
 
             # Świeży config — web panel mógł coś zmienić od ostatniego pollu.
             # Musi pochodzić z tego samego BMS, który dodano do integracji.
@@ -520,6 +540,16 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             # Poprzedni zapis, którego BMS jeszcze nie pokazuje, też musi być w tym
             # zapisie — formularz zawiera wszystkie pola i cofnąłby go do starej wartości.
             self._store_config(fresh, read_at)
+            # Ta sama wartość ustawiona w panelu i w HA nie jest konfliktem
+            conflicts = [
+                k for k, v in changes.items()
+                if self._changed_outside(k, fresh) and not _values_equal(k, fresh.get(k), v)
+            ]
+            if conflicts:
+                _drop_sent()
+                self._last_config_fetch = read_at
+                self._notify_conflict({k: changes[k] for k in conflicts}, fresh)
+                return
             cfg = {**self._config_with_confirmed(), **changes}
             try:
                 for k, v in changes.items():
@@ -550,6 +580,7 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             deadline = time.monotonic() + CONFIRM_TIMEOUT
             for k, v in {**{f: v for f, (v, _) in self._confirmed.items()}, **changes}.items():
                 self._confirmed[k] = (v, deadline)
+                self._known_values.setdefault(k, []).append(v)
             _drop_sent()
             # Od razu pokaż zapisane wartości (bez mignięcia starych przed pollingiem)
             self._publish_config()
@@ -611,11 +642,32 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             lines.append(f"- {CONFIG_FIELDS[field]['name']}: wysłano {value}, BMS podaje {reported}")
         persistent_notification.async_create(
             self.hass,
-            "BMS nie przyjął zmiany parametrów. HA pokazuje wartości z BMS.\n\n"
+            "BMS podaje inne wartości niż wysłane z HA. HA pokazuje wartości z BMS.\n\n"
             + "\n".join(lines),
             title="LinkBMS — błąd zapisu",
             notification_id=self._notification_id,
         )
+
+    def _notify_conflict(self, conflicts: dict[str, int | float], fresh: dict) -> None:
+        """Ten sam parametr zmieniono w BMS poza HA — zapis z HA wstrzymany."""
+        self._write_failed = True
+        lines = []
+        for field, value in conflicts.items():
+            reported = fresh.get(field)
+            _LOGGER.warning(
+                "LinkBMS: write stopped, %s changed outside HA (BMS reports %s, HA wanted %s)",
+                field, reported, value,
+            )
+            lines.append(f"- {CONFIG_FIELDS[field]['name']}: w BMS {reported}, z HA {value}")
+        persistent_notification.async_create(
+            self.hass,
+            "Zapis z HA wstrzymany, bo te parametry zmieniono w międzyczasie w panelu WWW BMS. "
+            "HA pokazuje teraz wartości z BMS. Jeśli zmiana z HA ma obowiązywać, "
+            "ustaw ją jeszcze raz.\n\n" + "\n".join(lines),
+            title="LinkBMS — parametr zmieniony w panelu WWW",
+            notification_id=self._notification_id,
+        )
+        self._publish_config()
 
     def _notify_unverified(self) -> None:
         """Po zapisie nie udał się żaden odczyt — wynik jest nieznany."""

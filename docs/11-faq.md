@@ -7,7 +7,7 @@ Nie. Home Assistant łączy się z BMS bezpośrednio w sieci lokalnej, po HTTP.
 Tak. Wszystkie zabezpieczenia (odcięcie przy przepięciu, podnapięciu, temperaturze, nadprądzie) realizuje BMS. Integracja tylko odczytuje dane i zmienia ustawienia, gdy o to poprosisz.
 
 **Czy mogę dalej używać panelu WWW BMS?**
-Tak. Zmiany zrobione w panelu WWW są widoczne w HA w ciągu minuty, a przed każdym zapisem z HA integracja pobiera aktualną konfigurację, żeby ich nie nadpisać.
+Tak. Zmiany zrobione w panelu WWW są widoczne w HA w ciągu minuty, a przed każdym zapisem z HA integracja pobiera aktualną konfigurację. Jeśli ten sam parametr zmieniono w międzyczasie w panelu, zapis z HA jest wstrzymywany i pojawia się powiadomienie. Nie zmieniaj parametrów w obu miejscach jednocześnie — [szczegóły](06-parametry-bms.md#zmiany-z-panelu-web-bms).
 
 **Czy zmiana parametru w HA trafia do BMS od razu?**
 4 s po ostatniej zmianie — wszystkie zmiany z tego czasu idą jednym zapisem. Szczegóły: [Parametry BMS](06-parametry-bms.md#jak-działa-zapis).
