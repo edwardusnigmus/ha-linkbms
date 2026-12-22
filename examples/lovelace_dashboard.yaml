@@ -1,0 +1,1732 @@
+# LinkBMS — przykładowy dashboard
+#
+# Wymaga z HACS (Frontend): button-card, mushroom
+# Wklejenie: Ustawienia → Dashboardy → Dodaj dashboard → otwórz → ✏️ → ⋮ → Edytor kodu (Raw configuration editor)
+#
+# DOPASOWANIE DO SWOJEJ INSTALACJI (szczegóły: docs/08-dashboard.md):
+#  1. Encje systemowe mają tu prefiks "linkbms_" (np. sensor.linkbms_state_of_charge).
+#     W nowej instalacji prefiks zawiera ID Twojego BMS, np. sensor.linkbms_a1b2c3_state_of_charge.
+#     Sprawdź swój prefiks: Ustawienia → Urządzenia i usługi → Encje → szukaj "state_of_charge",
+#     potem w edytorze zamień "linkbms_" → "linkbms_<twoje_id>_" TYLKO w encjach systemowych
+#     (encje modułów linkbms_batX_Y_… są takie same w każdej instalacji).
+#  2. Zakładka „Moduły” jest przygotowana dla 8 modułów (bat1-1 … bat2-4) po 16 ogniw.
+#     Usuń lub skopiuj sekcje modułów zgodnie ze swoim pakietem.
+
+title: LinkBMS
+views:
+
+  # ============================================================
+  - title: Przegląd
+    path: linkbms-overview
+    icon: mdi:battery-charging
+    cards:
+
+      - type: custom:mushroom-chips-card
+        chips:
+          - type: entity
+            entity: sensor.linkbms_status
+          - type: entity
+            entity: sensor.linkbms_string_1_status
+          - type: entity
+            entity: sensor.linkbms_string_2_status
+          - type: entity
+            entity: binary_sensor.linkbms_cloud_connected
+          - type: entity
+            entity: sensor.linkbms_wifi_rssi
+
+      - type: horizontal-stack
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_state_of_charge') }} %"
+            secondary: SOC
+            icon: mdi:battery
+            icon_color: >
+              {% set v = states('sensor.linkbms_state_of_charge') | float(0) %}
+              {% if v > 60 %}green{% elif v > 20 %}orange{% else %}red{% endif %}
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_pack_voltage') }} V"
+            secondary: Napięcie
+            icon: mdi:flash
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_power') }} W"
+            secondary: "{{ 'Ładowanie' if states('sensor.linkbms_power') | float(0) > 0 else 'Rozładowanie' }}"
+            icon: "{{ 'mdi:battery-charging' if states('sensor.linkbms_power') | float(0) > 0 else 'mdi:battery-minus' }}"
+            icon_color: "{{ 'green' if states('sensor.linkbms_power') | float(0) > 0 else 'orange' }}"
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_current') }} A"
+            secondary: Prąd
+            icon: mdi:current-dc
+          - type: custom:mushroom-template-card
+            primary: "{{ (states('sensor.linkbms_cell_voltage_delta') | float(0) * 1000) | round(1) }} mV"
+            secondary: Delta ogniw
+            icon: mdi:scale-unbalanced
+            icon_color: >
+              {% set dv = states('sensor.linkbms_cell_voltage_delta') | float(0) * 1000 %}
+              {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+
+      - type: horizontal-stack
+        cards:
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_temperature_min') }}°C"
+            secondary: Temp min
+            icon: mdi:thermometer-low
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_temperature_max') }}°C"
+            secondary: Temp max
+            icon: mdi:thermometer-high
+            icon_color: >
+              {% set t = states('sensor.linkbms_temperature_max') | float(0) %}
+              {% if t < 35 %}green{% elif t < 45 %}orange{% else %}red{% endif %}
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_capacity_remaining') }} Ah"
+            secondary: Pojemność
+            icon: mdi:battery-heart-variant
+          - type: custom:mushroom-template-card
+            primary: "{{ states('sensor.linkbms_cycle_count') }}"
+            secondary: Cykle
+            icon: mdi:counter
+
+      - type: entities
+        title: Energia
+        entities:
+          - entity: sensor.linkbms_capacity_remaining
+          - entity: sensor.linkbms_nominal_capacity
+          - entity: sensor.linkbms_energy_in
+          - entity: sensor.linkbms_energy_out
+          - entity: sensor.linkbms_cycle_count
+          - entity: sensor.linkbms_total_cell_count
+          - entity: sensor.linkbms_module_count
+
+      - type: entities
+        title: Łączność i PDU
+        entities:
+          - entity: binary_sensor.linkbms_ethernet_connected
+          - entity: binary_sensor.linkbms_cloud_connected
+          - entity: binary_sensor.linkbms_contactors_closed
+          - entity: sensor.linkbms_wifi_rssi
+          - entity: sensor.linkbms_pdu_voltage_in
+          - entity: sensor.linkbms_pdu_voltage_out
+          - entity: sensor.linkbms_vcc_supply
+
+      - type: entities
+        title: Limity CAN → inwerter
+        entities:
+          - entity: sensor.linkbms_charge_current_limit_can
+          - entity: sensor.linkbms_discharge_current_limit_can
+          - entity: sensor.linkbms_charge_voltage_limit_can
+          - entity: sensor.linkbms_discharge_voltage_limit_can
+
+  # ============================================================
+  - title: Moduły
+    path: linkbms-modules
+    icon: mdi:view-grid
+    cards:
+
+      # Szablon button-card dla pojedynczego ogniwa
+      # kolor: zielony = w normie, niebieski = poniżej średniej, czerwony = powyżej
+      # Używamy go przez custom:button-card z variables per ogniwo
+
+      # ---- bat1-1 ----
+      - type: custom:mushroom-template-card
+        primary: "bat1-1 — {{ states('sensor.linkbms_bat1_1_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat1_1_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat1_1_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat1_1_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat1_1_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat1_1_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat1_1_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat1_1_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_1_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card:
+                - padding: 4px 2px
+                - border-radius: 6px
+                - background-color: >
+                    [[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]
+              name:
+                - font-size: 9px
+                - color: '#555'
+              state:
+                - font-size: 11px
+                - font-weight: bold
+                - color: '#111'
+
+      # ---- bat1-2 ----
+      - type: custom:mushroom-template-card
+        primary: "bat1-2 — {{ states('sensor.linkbms_bat1_2_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat1_2_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat1_2_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat1_2_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat1_2_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat1_2_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat1_2_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat1_2_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_2_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+      # ---- bat1-3 ----
+      - type: custom:mushroom-template-card
+        primary: "bat1-3 — {{ states('sensor.linkbms_bat1_3_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat1_3_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat1_3_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat1_3_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat1_3_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat1_3_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat1_3_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat1_3_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_3_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+      # ---- bat1-4 ----
+      - type: custom:mushroom-template-card
+        primary: "bat1-4 — {{ states('sensor.linkbms_bat1_4_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat1_4_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat1_4_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat1_4_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat1_4_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat1_4_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat1_4_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat1_4_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat1_4_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+      # ---- bat2-1 ----
+      - type: custom:mushroom-template-card
+        primary: "bat2-1 — {{ states('sensor.linkbms_bat2_1_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat2_1_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat2_1_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat2_1_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat2_1_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat2_1_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat2_1_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat2_1_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_1_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+      # ---- bat2-2 ----
+      - type: custom:mushroom-template-card
+        primary: "bat2-2 — {{ states('sensor.linkbms_bat2_2_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat2_2_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat2_2_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat2_2_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat2_2_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat2_2_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat2_2_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat2_2_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_2_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+      # ---- bat2-3 ----
+      - type: custom:mushroom-template-card
+        primary: "bat2-3 — {{ states('sensor.linkbms_bat2_3_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat2_3_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat2_3_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat2_3_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat2_3_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat2_3_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat2_3_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat2_3_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_3_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+      # ---- bat2-4 ----
+      - type: custom:mushroom-template-card
+        primary: "bat2-4 — {{ states('sensor.linkbms_bat2_4_voltage') }} V  |  dV: {{ states('sensor.linkbms_bat2_4_cell_delta_voltage') }} mV"
+        secondary: >
+          Ogniwa: {{ states('sensor.linkbms_bat2_4_cell_temperature_1') }}° /
+          {{ states('sensor.linkbms_bat2_4_cell_temperature_2') }}° /
+          {{ states('sensor.linkbms_bat2_4_cell_temperature_3') }}°
+          | Slave: {{ states('sensor.linkbms_bat2_4_slave_temperature_4') }}° /
+          {{ states('sensor.linkbms_bat2_4_slave_temperature_5') }}°
+        icon: mdi:battery
+        icon_color: >
+          {% set dv = states('sensor.linkbms_bat2_4_cell_delta_voltage') | float(0) %}
+          {% if dv < 5 %}green{% elif dv < 15 %}orange{% else %}red{% endif %}
+      - type: grid
+        columns: 8
+        square: false
+        cards:
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_1_voltage
+            name: cv1
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_2_voltage
+            name: cv2
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_3_voltage
+            name: cv3
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_4_voltage
+            name: cv4
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_5_voltage
+            name: cv5
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_6_voltage
+            name: cv6
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_7_voltage
+            name: cv7
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_8_voltage
+            name: cv8
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_9_voltage
+            name: cv9
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_10_voltage
+            name: cv10
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_11_voltage
+            name: cv11
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_12_voltage
+            name: cv12
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_13_voltage
+            name: cv13
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_14_voltage
+            name: cv14
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_15_voltage
+            name: cv15
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+          - type: custom:button-card
+            entity: sensor.linkbms_bat2_4_cell_16_voltage
+            name: cv16
+            show_icon: false
+            show_name: true
+            show_state: true
+            styles:
+              card: [padding: 4px 2px, border-radius: 6px, background-color: "[[[ if (entity.state < 3.20) return '#BFDBFE'; if (entity.state > 3.45) return '#FECACA'; return '#BBF7D0'; ]]]"]
+              name: [font-size: 9px, color: '#555']
+              state: [font-size: 11px, font-weight: bold, color: '#111']
+
+  # ============================================================
+  - title: Konfiguracja
+    path: linkbms-config
+    icon: mdi:cog
+    cards:
+
+      - type: entities
+        title: Napięcia ładowania
+        entities:
+          - entity: number.linkbms_cell_charge_disable_voltage_soc_100
+          - entity: number.linkbms_cell_charge_enable_voltage
+
+      - type: entities
+        title: Napięcia rozładowania
+        entities:
+          - entity: number.linkbms_cell_discharge_disable_voltage_soc_0
+          - entity: number.linkbms_cell_discharge_enable_voltage
+
+      - type: entities
+        title: Prądy
+        entities:
+          - entity: number.linkbms_max_charge_current
+          - entity: number.linkbms_max_discharge_current
+          - entity: number.linkbms_overcurrent_protection
+
+      - type: entities
+        title: Balansowanie
+        entities:
+          - entity: number.linkbms_balance_start_cell_voltage
+          - entity: number.linkbms_balance_cell_voltage_difference
+
+      - type: entities
+        title: Akcje
+        entities:
+          - entity: button.linkbms_reset_bms

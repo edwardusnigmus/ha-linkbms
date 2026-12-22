@@ -1,0 +1,46 @@
+name: "Wydanie"
+
+# Uruchamiane po opublikowaniu release na GitHubie (tag np. v1.0.9).
+# Buduje linkbms.zip z plikami integracji w KORZENIU archiwum —
+# HACS (zip_release) rozpakowuje je bezpośrednio do custom_components/linkbms/.
+
+on:
+  release:
+    types: [published, prereleased]
+
+permissions: {}
+
+jobs:
+  release:
+    name: "Paczka linkbms.zip"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: "Pobranie repozytorium"
+        uses: actions/checkout@v4
+
+      - name: "Zgodność tagu z wersją w manifest.json"
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="$(python3 -c 'import json; print(json.load(open("custom_components/linkbms/manifest.json"))["version"])')"
+          echo "Tag: $TAG, manifest.json: $VERSION"
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "::error::Tag v$TAG nie zgadza się z wersją $VERSION w manifest.json"
+            exit 1
+          fi
+
+      - name: "Budowa linkbms.zip"
+        shell: bash
+        run: |
+          mkdir -p dist
+          cd custom_components/linkbms
+          zip -r ../../dist/linkbms.zip . -x "__pycache__/*" "*.pyc"
+          cd ../..
+          unzip -l dist/linkbms.zip
+
+      - name: "Dołączenie linkbms.zip do release"
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/linkbms.zip

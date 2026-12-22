@@ -1,0 +1,528 @@
+"""DataUpdateCoordinator dla LinkBMS."""
+from __future__ import annotations
+
+import asyncio
+import json as _json
+import logging
+import os as _os
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+import aiohttp
+
+from homeassistant.components import persistent_notification
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+
+from .const import (
+    CELL_ACTIVE_THRESHOLD,
+    CONFIG_FIELDS,
+    CONFIG_POLL_INTERVAL,
+    DEFAULT_TIMEOUT,
+    DOMAIN,
+    URL_CONFIG,
+    URL_CONFIG_POST,
+    URL_DATA,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# Opóźnienie zapisu: każda zmiana dowolnego parametru resetuje wspólny timer,
+# po jego upływie wszystkie zmiany idą do BMS jednym POST-em.
+WRITE_DEBOUNCE_DELAY = 4
+# Jak długo trzymać zapisaną wartość, jeśli /config.json jej nie potwierdza.
+CONFIRM_TIMEOUT = 30
+
+# Pojedyncze nieudane odczyty: przez tyle sekund od ostatniego udanego odczytu
+# encje trzymają ostatnie wartości, zamiast przechodzić na „niedostępne”.
+FAILURE_GRACE = 30
+
+# Błędy sieciowe, które mogą wystąpić przy komunikacji z BMS.
+# TimeoutError NIE dziedziczy po aiohttp.ClientError — musi być osobno.
+_NET_ERRORS = (aiohttp.ClientError, TimeoutError, ValueError)
+
+
+# Czytaj manifest raz przy imporcie — poza event loop HA
+try:
+    _manifest_path = _os.path.join(_os.path.dirname(__file__), "manifest.json")
+    with open(_manifest_path) as _mf:
+        _MANIFEST_VERSION: str = _json.load(_mf).get("version", "unknown")
+except Exception:  # noqa: BLE001
+    _MANIFEST_VERSION = "unknown"
+
+
+def _get_manifest_version() -> str:
+    """Zwraca wersję integracji — czytana raz przy imporcie modułu."""
+    return _MANIFEST_VERSION
+
+
+def _num(v: Any) -> float | None:
+    """Bezpieczna konwersja na float — None przy złych danych."""
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _f(raw: dict, key: str, decimals: int) -> float | None:
+    v = _num(raw.get(key))
+    return None if v is None else round(v, decimals)
+
+
+def _i(raw: dict, key: str, default: int = 0) -> int:
+    """Bezpieczna konwersja na int (akceptuje też '12.0')."""
+    v = _num(raw.get(key))
+    return default if v is None else int(v)
+
+
+def format_config_value(field: str, value: float) -> int | float:
+    """Pola z krokiem >= 1 wysyłamy jako int ('50', nie '50.0')."""
+    step = CONFIG_FIELDS.get(field, {}).get("step", 0.001)
+    if step >= 1:
+        return int(round(value))
+    decimals = max(0, len(f"{step:.6f}".rstrip("0").split(".")[1]))
+    return round(value, decimals)
+
+
+def _values_equal(field: str, a: Any, b: Any) -> bool:
+    fa, fb = _num(a), _num(b)
+    if fa is None or fb is None:
+        return False
+    step = CONFIG_FIELDS.get(field, {}).get("step", 0.001)
+    return abs(fa - fb) < step / 2
+
+
+def parse_modules(data: dict) -> dict:
+    modules = {}
+    for key, raw in data.items():
+        if not (key.startswith("bat") and isinstance(raw, dict)):
+            continue
+        cells = {}
+        for i in range(1, 19):
+            v = _num(raw.get(f"cv{i}"))
+            if v is not None and v > CELL_ACTIVE_THRESHOLD:
+                cells[f"cv{i}"] = round(v, 3)
+
+        temps_cell = {}
+        temps_slave = {}
+        for i in range(1, 6):
+            t = _num(raw.get(f"pt{i}"))
+            if t is None:
+                continue
+            (temps_cell if i <= 3 else temps_slave)[f"pt{i}"] = round(t, 1)
+
+        dv_mv = 0.0
+        if len(cells) >= 2:
+            voltages = list(cells.values())
+            dv_mv = round((max(voltages) - min(voltages)) * 1000, 1)
+
+        modules[key] = {
+            "sv":           _f(raw, "sv", 2) or 0.0,
+            "cells":        cells,
+            "temps_cell":   temps_cell,
+            "temps_slave":  temps_slave,
+            "dv_mv":        dv_mv,
+            "cb":           _i(raw, "cb"),
+            "ic":           _f(raw, "ic", 1) or 0.0,
+        }
+    return modules
+
+
+def _cell_extremes(modules: dict) -> dict:
+    """Położenie najniższego i najwyższego ogniwa, np. 'bat1-3 #7'."""
+    cells = [
+        (v, f"{module_id} #{cv_key[2:]}")
+        for module_id, mod in sorted(modules.items())
+        for cv_key, v in mod["cells"].items()
+    ]
+    if not cells:
+        return {"cell_min_location": None, "cell_max_location": None}
+    return {
+        "cell_min_location": min(cells, key=lambda c: c[0])[1],
+        "cell_max_location": max(cells, key=lambda c: c[0])[1],
+    }
+
+
+class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
+    """Polling /data.json + /config.json oraz kolejka zapisu konfiguracji."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        host: str,
+        scan_interval: int,
+    ) -> None:
+        self.host = host
+        self._base_url = f"http://{host}"
+        self.session = async_get_clientsession(hass)
+        self._timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
+        self._cached_config: dict = {}
+        self._last_config_fetch: float = 0.0
+        self.last_raw_data: dict = {}
+        # ID urządzenia pakietu w rejestrze HA — moduły wskazują na nie przez via_device_id
+        self.pack_device_id: str | None = None
+        # Próg zmiany dla sensorów — ustawiany z opcji integracji
+        self.cell_deadband_v: float = 0.0
+        self.temp_deadband_c: float = 0.0
+        self.module_deadband_v: float = 0.0
+        # Okno uśredniania mocy i prądu (s), 0 = każdy odczyt
+        self.avg_window_s: float = 0.0
+        # Tolerancja pojedynczych nieudanych odczytów
+        self._last_success: float | None = None
+        self._failed_reads: int = 0
+
+        # Kolejka zapisu
+        self._pending_writes: dict[str, int | float] = {}
+        self._confirmed: dict[str, tuple[int | float, float]] = {}  # field -> (value, deadline)
+        self._write_lock = asyncio.Lock()
+        self._cancel_write_timer: Callable[[], None] | None = None
+
+        super().__init__(
+            hass,
+            _LOGGER,
+            config_entry=entry,
+            name=DOMAIN,
+            update_interval=timedelta(seconds=scan_interval),
+        )
+
+    def update_interval_seconds(self, seconds: int) -> None:
+        self.update_interval = timedelta(seconds=seconds)
+
+    # ------------------------------------------------------------------
+    # Polling
+    # ------------------------------------------------------------------
+
+    async def _async_update_data(self) -> dict:
+        """Odczyt z tolerancją pojedynczych błędów.
+
+        BMS co jakiś czas nie odpowiada na pojedyncze zapytanie. Bez tolerancji
+        wszystkie encje przechodziły wtedy na 2 s w „niedostępne” i z powrotem
+        (dwa zbędne wpisy w bazie na encję i dziura na wykresach). Teraz przez
+        FAILURE_GRACE sekund od ostatniego udanego odczytu zwracane są ostatnie dane.
+        """
+        try:
+            data = await self._async_fetch_data()
+        except UpdateFailed as err:
+            self._failed_reads += 1
+            if (
+                self.data is not None
+                and self._last_success is not None
+                and time.monotonic() - self._last_success < FAILURE_GRACE
+            ):
+                _LOGGER.debug(
+                    "LinkBMS read failed (%s in a row), keeping last data: %s",
+                    self._failed_reads, err,
+                )
+                return self.data
+            raise
+        if self._failed_reads:
+            _LOGGER.debug("LinkBMS read OK after %s failed read(s)", self._failed_reads)
+        self._failed_reads = 0
+        self._last_success = time.monotonic()
+        return data
+
+    async def _async_fetch_data(self) -> dict:
+        """Pobiera /data.json i /config.json (co CONFIG_POLL_INTERVAL sekund)."""
+        url_data = f"{self._base_url}{URL_DATA}"
+        try:
+            async with self.session.get(url_data, timeout=self._timeout) as resp:
+                if resp.status != 200:
+                    raise UpdateFailed(f"HTTP {resp.status} from {url_data}")
+                raw = await resp.json(content_type=None)
+        except TimeoutError as err:
+            raise UpdateFailed(f"Timeout connecting to {url_data}") from err
+        except (aiohttp.ClientError, ValueError) as err:
+            raise UpdateFailed(f"Error reading {url_data}: {err}") from err
+
+        if not isinstance(raw, dict):
+            raise UpdateFailed(f"Unexpected payload from {url_data}")
+        self.last_raw_data = raw  # surowy /data.json — do diagnostyki
+
+        # --- /config.json — co CONFIG_POLL_INTERVAL lub od razu po zapisie ---
+        now = time.monotonic()
+        if (now - self._last_config_fetch) >= CONFIG_POLL_INTERVAL:
+            # Timestamp aktualizowany przed próbą — brak zapętlenia przy offline BMS
+            self._last_config_fetch = now
+            try:
+                self._cached_config = await self.async_fetch_config()
+            except ValueError as err:
+                _LOGGER.debug("Cannot fetch /config.json: %s", err)
+
+        modules = parse_modules(raw)
+        return {
+            # Identyfikacja
+            "id":                       raw.get("id"),
+            "fw":                       raw.get("fw"),
+            "sfw":                      raw.get("sfw"),
+            # Status
+            "status":                   raw.get("St", "UNKNOWN"),
+            "status_bms1":              raw.get("Bs1", "OFF"),
+            "status_bms2":              raw.get("Bs2", "OFF"),
+            # Elektryczne
+            "soc":                      _f(raw, "SOC", 1),
+            "voltage":                  _f(raw, "PTV", 1),
+            "current":                  _f(raw, "CAc", 1),
+            "power":                    _i(raw, "PAc"),
+            # Ogniwa globalne
+            "cell_min_v":               _f(raw, "CMn", 3),
+            "cell_max_v":               _f(raw, "CMx", 3),
+            "cell_dv":                  _f(raw, "DV",  3),
+            # Temperatury
+            "temp_min":                 _f(raw, "CTm", 1),
+            "temp_max":                 _f(raw, "CTx", 1),
+            # Energia
+            # 0,1 Ah wystarcza (pakiet ~100 Ah) — 0,01 Ah dawało zapis co kilka sekund
+            "ah_total":                 _f(raw, "Aht", 1),
+            "ah_in":                    _f(raw, "AhI", 2),
+            "ah_out":                   _f(raw, "AhO", 2),
+            "capacity":                 _f(raw, "Cty", 1),
+            # Statystyki
+            "cycle_count":              _i(raw, "CCn"),
+            "cell_count_total":         _i(raw, "CCt"),
+            "module_count":             _i(raw, "PNm"),
+            # Limity CAN
+            "charge_current_limit":     _f(raw, "CCh", 1),
+            "discharge_current_limit":  _f(raw, "DCh", 1),
+            "charge_voltage_limit":     _f(raw, "CVg", 1),
+            "discharge_voltage_limit":  _f(raw, "DVg", 1),
+            # PDU
+            "vin":                      _f(raw, "VIN",  1),
+            "vout":                     _f(raw, "VOUT", 1),
+            "vcc":                      _f(raw, "VCC",  1),
+            # Łączność
+            "wifi_rssi":                _i(raw, "WIFI"),
+            "eth_connected":            bool(raw.get("ETH", False)),
+            "mqtt_connected":           bool(raw.get("MQTT", False)),
+            "contactors_ok":            bool(_i(raw, "VCX")),
+            "temp_sensor_count":        _i(raw, "Ten"),
+            # Moduły
+            "modules":                  modules,
+            # Które ogniwo jest najniższe / najwyższe (atrybut min/max ogniwa)
+            **_cell_extremes(modules),
+            # Konfiguracja z nałożonymi wartościami czekającymi na potwierdzenie
+            "config":                   self._config_with_confirmed(),
+        }
+
+    def _config_with_confirmed(self) -> dict:
+        """
+        Zwraca NOWY słownik configu.
+
+        Wartości zapisane przez HA, których /config.json jeszcze nie potwierdził,
+        są nakładane na cache — dzięki temu polling nie cofa ich w UI.
+        Po potwierdzeniu lub po CONFIRM_TIMEOUT nakładka znika.
+        """
+        cfg = dict(self._cached_config)
+        now = time.monotonic()
+        for field, (value, deadline) in list(self._confirmed.items()):
+            if _values_equal(field, cfg.get(field), value):
+                del self._confirmed[field]
+            elif now >= deadline:
+                del self._confirmed[field]
+                _LOGGER.warning(
+                    "LinkBMS: %s = %s not confirmed by BMS (BMS reports %s)",
+                    field, value, cfg.get(field),
+                )
+            else:
+                cfg[field] = value
+        return cfg
+
+    # ------------------------------------------------------------------
+    # Kolejka zapisu konfiguracji (wspólny debounce dla wszystkich pól)
+    # ------------------------------------------------------------------
+
+    def pending_value(self, field: str) -> int | float | None:
+        return self._pending_writes.get(field)
+
+    @callback
+    def async_queue_write(self, field: str, value: float) -> None:
+        """
+        Dodaj zmianę do kolejki i zresetuj timer zapisu.
+
+        Rzuca ValueError od razu, jeśli nowa wartość razem z pozostałymi
+        oczekującymi zmianami łamie reguły BMS — błąd trafia do UI.
+        """
+        value = format_config_value(field, value)
+
+        base = self.data.get("config", {}) if self.data else {}
+        if all(k in base for k in ("chargeV", "chargeVen", "dischV", "dischVen")):
+            validate_config({**base, **self._pending_writes, field: value})
+
+        self._pending_writes[field] = value
+        if self._cancel_write_timer:
+            self._cancel_write_timer()
+        self._cancel_write_timer = async_call_later(
+            self.hass, WRITE_DEBOUNCE_DELAY, self._async_flush_writes
+        )
+
+    async def _async_flush_writes(self, _now: datetime | None = None) -> None:
+        """Wyślij wszystkie oczekujące zmiany jednym POST-em."""
+        self._cancel_write_timer = None
+        async with self._write_lock:
+            changes = dict(self._pending_writes)
+            if not changes:
+                return
+
+            def _drop_sent() -> None:
+                # Usuń tylko te pola, których użytkownik nie zmienił w trakcie zapisu
+                for k, v in changes.items():
+                    if self._pending_writes.get(k) == v:
+                        del self._pending_writes[k]
+
+            # Świeży config — web panel mógł coś zmienić od ostatniego pollu.
+            try:
+                fresh = await self.async_fetch_config()
+            except ValueError as err:
+                _drop_sent()
+                self._notify_write_error(f"Cannot read config from BMS: {err}")
+                return
+
+            # Cache = stan raportowany przez BMS; zapisane wartości idą przez _confirmed
+            self._cached_config = fresh
+            cfg = {**fresh, **changes}
+            try:
+                validate_config(cfg)
+            except ValueError as err:
+                _drop_sent()
+                self._notify_write_error(f"Config rejected: {err}")
+                return
+
+            _LOGGER.debug("LinkBMS writing config changes: %s", changes)
+            try:
+                await self.async_post_config(cfg)
+            except ValueError as err:
+                _drop_sent()
+                self._notify_write_error(str(err))
+                return
+
+            deadline = time.monotonic() + CONFIRM_TIMEOUT
+            for k, v in changes.items():
+                self._confirmed[k] = (v, deadline)
+            _drop_sent()
+            # Od razu pokaż zapisane wartości (bez mignięcia starych przed pollingiem)
+            if self.data is not None:
+                self.data = {**self.data, "config": self._config_with_confirmed()}
+            self.async_update_listeners()
+            persistent_notification.async_dismiss(self.hass, self._notification_id)
+            _LOGGER.info("LinkBMS config written: %s", changes)
+
+        # Następny polling od razu pobierze /config.json i potwierdzi zapis
+        self._last_config_fetch = 0.0
+        await self.async_request_refresh()
+
+    @property
+    def _notification_id(self) -> str:
+        return f"{DOMAIN}_write_error_{self.config_entry.entry_id}"
+
+    def _notify_write_error(self, message: str) -> None:
+        _LOGGER.error("LinkBMS config write failed: %s", message)
+        persistent_notification.async_create(
+            self.hass,
+            f"Zmiana parametrów nie została zapisana w BMS.\n\n{message}",
+            title="LinkBMS — błąd zapisu",
+            notification_id=self._notification_id,
+        )
+        # Encje wrócą do wartości z BMS
+        self.async_update_listeners()
+
+    async def async_shutdown(self) -> None:
+        """Anuluj zaplanowany zapis przy wyładowaniu integracji."""
+        if self._cancel_write_timer:
+            self._cancel_write_timer()
+            self._cancel_write_timer = None
+        if self._pending_writes:
+            _LOGGER.warning(
+                "LinkBMS unloaded with unsaved changes: %s", self._pending_writes
+            )
+            self._pending_writes.clear()
+        await super().async_shutdown()
+
+    # ------------------------------------------------------------------
+    # HTTP API BMS
+    # ------------------------------------------------------------------
+
+    async def async_fetch_config(self) -> dict:
+        """Pobierz aktualną konfigurację z /config.json."""
+        url = f"{self._base_url}{URL_CONFIG}"
+        try:
+            async with self.session.get(url, timeout=self._timeout) as resp:
+                if resp.status != 200:
+                    raise ValueError(f"HTTP {resp.status}")
+                data = await resp.json(content_type=None)
+        except TimeoutError as err:
+            raise ValueError("timeout") from err
+        except aiohttp.ClientError as err:
+            raise ValueError(f"Cannot fetch config: {err}") from err
+        if not isinstance(data, dict):
+            raise ValueError("Unexpected /config.json payload")
+        return data
+
+    async def async_post_config(self, config: dict) -> None:
+        """Wyślij zmodyfikowany config do BMS jako form POST."""
+        url = f"{self._base_url}{URL_CONFIG_POST}"
+        form = aiohttp.FormData()
+        for k, v in config.items():
+            if k == "TempSensor":
+                form.add_field(k, _json.dumps(v))
+            elif v is not None:
+                form.add_field(k, str(v))
+        form.add_field("save", "")
+        try:
+            async with self.session.post(url, data=form, timeout=self._timeout) as resp:
+                if resp.status not in (200, 302):
+                    raise ValueError(f"POST failed: HTTP {resp.status}")
+        except TimeoutError as err:
+            raise ValueError("POST timeout") from err
+        except aiohttp.ClientError as err:
+            raise ValueError(f"Cannot post config: {err}") from err
+
+    async def async_reset_bms(self) -> None:
+        """Wyślij komendę resetu BMS."""
+        url = f"{self._base_url}{URL_CONFIG_POST}"
+        form = aiohttp.FormData()
+        form.add_field("resetBms", "")
+        try:
+            async with self.session.post(url, data=form, timeout=self._timeout) as resp:
+                if resp.status not in (200, 302):
+                    raise ValueError(f"Reset failed: HTTP {resp.status}")
+        except TimeoutError as err:
+            raise ValueError("Reset timeout") from err
+        except aiohttp.ClientError as err:
+            raise ValueError(f"Cannot reset BMS: {err}") from err
+
+
+def validate_config(cfg: dict) -> None:
+    """Walidacja relacji między polami konfiguracji — odwzorowanie JS z /config."""
+    try:
+        charge_v    = float(cfg.get("chargeV", 0))
+        charge_ven  = float(cfg.get("chargeVen", 0))
+        disch_v     = float(cfg.get("dischV", 0))
+        disch_ven   = float(cfg.get("dischVen", 0))
+        charge_curr = float(cfg.get("chargeCurr", 0))
+        disch_curr  = float(cfg.get("dischCurr", 0))
+        ocp         = float(cfg.get("OCP", 0))
+    except (TypeError, ValueError) as err:
+        raise ValueError(f"Invalid config value: {err}") from err
+
+    if charge_v <= charge_ven:
+        raise ValueError(f"Charge disable ({charge_v} V) must be > charge enable ({charge_ven} V)")
+    if disch_v >= disch_ven:
+        raise ValueError(f"Discharge disable ({disch_v} V) must be < discharge enable ({disch_ven} V)")
+    if disch_v >= charge_v:
+        raise ValueError(f"Discharge disable ({disch_v} V) must be < charge disable ({charge_v} V)")
+    if disch_ven >= charge_v:
+        raise ValueError(f"Discharge enable ({disch_ven} V) must be < charge disable ({charge_v} V)")
+    if charge_ven <= disch_v:
+        raise ValueError(f"Charge enable ({charge_ven} V) must be > discharge disable ({disch_v} V)")
+    if ocp < charge_curr + 5 or ocp < disch_curr + 5:
+        raise ValueError(
+            f"OCP ({ocp} A) must be at least 5 A above charge ({charge_curr} A) "
+            f"and discharge ({disch_curr} A) current"
+        )

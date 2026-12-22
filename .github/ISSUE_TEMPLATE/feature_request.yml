@@ -1,0 +1,20 @@
+name: "💡 Propozycja funkcji"
+description: "Pomysł na nową funkcję lub usprawnienie"
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Czego brakuje?"
+      description: "Jaki problem rozwiązałaby ta funkcja?"
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: "Proponowane rozwiązanie"
+  - type: textarea
+    id: bms_data
+    attributes:
+      label: "Dane z BMS"
+      description: "Jeśli funkcja dotyczy nowych danych z BMS — które pola z /data.json lub /config.json (plik diagnostyki je zawiera)?"

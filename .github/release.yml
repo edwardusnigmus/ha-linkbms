@@ -1,0 +1,18 @@
+# Kategorie automatycznych notatek do wydań (przycisk „Generate release notes”)
+changelog:
+  exclude:
+    labels:
+      - pomijaj-w-notatkach
+    authors:
+      - dependabot
+  categories:
+    - title: "⚠️ Zmiany łamiące zgodność"
+      labels: [breaking]
+    - title: "✨ Nowe funkcje"
+      labels: [enhancement]
+    - title: "🐞 Poprawki"
+      labels: [bug]
+    - title: "📖 Dokumentacja"
+      labels: [documentation]
+    - title: "Inne"
+      labels: ["*"]

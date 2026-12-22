@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to LinkBMS",
+        "description": "Enter the IP address or hostname of your LinkBMS device on the local network.",
+        "data": {
+          "host": "Host address (e.g. bms.local or 192.168.1.100)",
+          "scan_interval": "Polling interval in seconds (1–30)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change LinkBMS address",
+        "description": "Enter the new IP address or hostname of the same LinkBMS device. Entities and history are kept.",
+        "data": {
+          "host": "Host address (e.g. bms.local or 192.168.1.100)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to LinkBMS. Check address and network connection.",
+      "unknown": "Unknown error. Check Home Assistant logs."
+    },
+    "abort": {
+      "already_configured": "This device is already configured.",
+      "reconfigure_successful": "Address updated.",
+      "wrong_device": "A different LinkBMS device responds at this address. Enter the address of the device configured in this integration."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "LinkBMS options",
+        "description": "Polling, measurement-noise filter and history length. Changes take effect immediately, without a restart.",
+        "data": {
+          "scan_interval": "Polling interval in seconds (1–30)",
+          "avg_window_s": "Power and current averaging window (s)",
+          "cell_deadband_mv": "Ignore cell voltage changes up to (mV)",
+          "module_deadband_v": "Ignore module voltage changes up to (V)",
+          "temp_deadband_c": "Ignore temperature changes up to (°C)",
+          "cell_history_days": "Cell voltage history (days)",
+          "module_history_days": "Module entities history (days)"
+        },
+        "data_description": {
+          "scan_interval": "How often data is read from the BMS.",
+          "avg_window_s": "Power and current are reported as the average over this window. A jump larger than 300 W or 1 A is reported immediately. 0 = every reading.",
+          "cell_deadband_mv": "Smaller changes are treated as measurement noise and not recorded. Applies to cell voltages, cell min/max and deltas. ±1 mV noise produces 2 mV swings, so 2 mV is recommended; 0 = record every change.",
+          "module_deadband_v": "Same for the voltage of each module (slave). 0.05 V recommended; 0 = record every change.",
+          "temp_deadband_c": "Same for temperatures. 0.1 °C removes the ±0.1 °C noise; 0 = record every change.",
+          "cell_history_days": "How many days of detailed history to keep for individual cell voltages. Older history is removed every night; long-term statistics (hourly min/mean/max) are kept. 0 = same as the whole Home Assistant database.",
+          "module_history_days": "Same for module entities: voltage, cell delta, temperatures, balancing. 0 = same as the whole Home Assistant database."
+        }
+      }
+    }
+  }
+}

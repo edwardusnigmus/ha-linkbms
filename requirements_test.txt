@@ -1,0 +1,2 @@
+# Zależności do uruchomienia testów (pip install -r requirements_test.txt)
+pytest-homeassistant-custom-component

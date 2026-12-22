@@ -1,0 +1,40 @@
+name: "Test na najnowszym HA"
+
+# Pakiet testowy pytest bywa o 1–2 wersje HA w tyle. Ten workflow instaluje najnowszy
+# Home Assistant z PyPI, uruchamia go z integracją i udawanym BMS i kończy się błędem
+# przy każdym ostrzeżeniu dotyczącym linkbms (np. przestarzałe API przed jego usunięciem).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"   # raz w tygodniu (poniedziałek 04:00 UTC) — wyłapuje zmiany w nowych HA
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: "Najnowszy Home Assistant"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Pobranie repozytorium"
+        uses: actions/checkout@v4
+
+      - name: "Python 3.14"
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: "Instalacja Home Assistant i frontendu"
+        shell: bash
+        run: |
+          pip install homeassistant
+          FRONTEND=$(python -c "import json, os, homeassistant.components.frontend as f; print(' '.join(json.load(open(os.path.join(os.path.dirname(f.__file__), 'manifest.json')))['requirements']))")
+          pip install $FRONTEND
+          python -c "import homeassistant.const as c; print('Home Assistant', c.__version__)"
+
+      - name: "Start HA z integracją"
+        run: python scripts/smoke_real_ha.py . "${{ runner.temp }}/linkbms-smoke"
