@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json as _json
 import logging
+import math
 import os as _os
 import time
 from collections.abc import Callable
@@ -89,6 +90,22 @@ def format_config_value(field: str, value: float) -> int | float:
         return int(round(value))
     decimals = max(0, len(f"{step:.6f}".rstrip("0").split(".")[1]))
     return round(value, decimals)
+
+
+def validate_value(field: str, value: Any) -> None:
+    """Pojedyncza wartość do zapisu: liczba skończona, w zakresie pola.
+
+    HA porównuje wartość z min/max, ale NaN przechodzi każde takie porównanie
+    (np. szablon z sensora o stanie „nan”) — dlatego osobne sprawdzenie.
+    """
+    number = _num(value)
+    if number is None or not math.isfinite(number):
+        raise ValueError(f"{field}: {value} is not a valid number")
+    limits = CONFIG_FIELDS[field]
+    if not limits["min"] <= number <= limits["max"]:
+        raise ValueError(
+            f"{field}: {number} is outside the range {limits['min']}–{limits['max']}"
+        )
 
 
 def _values_equal(field: str, a: Any, b: Any) -> bool:
@@ -346,9 +363,10 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         """
         Dodaj zmianę do kolejki i zresetuj timer zapisu.
 
-        Rzuca ValueError od razu, jeśli nowa wartość razem z pozostałymi
-        oczekującymi zmianami łamie reguły BMS — błąd trafia do UI.
+        Rzuca ValueError od razu, jeśli nowa wartość nie jest liczbą z zakresu pola
+        albo razem z pozostałymi oczekującymi zmianami łamie reguły BMS — błąd trafia do UI.
         """
+        validate_value(field, value)
         value = format_config_value(field, value)
 
         base = self.data.get("config", {}) if self.data else {}
@@ -373,7 +391,9 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             def _drop_sent() -> None:
                 # Usuń tylko te pola, których użytkownik nie zmienił w trakcie zapisu
                 for k, v in changes.items():
-                    if self._pending_writes.get(k) == v:
+                    # „is” — NaN nie jest równy samemu sobie i zostałby w kolejce
+                    queued = self._pending_writes.get(k)
+                    if queued is v or queued == v:
                         del self._pending_writes[k]
 
             # Świeży config — web panel mógł coś zmienić od ostatniego pollu.
@@ -388,6 +408,8 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             self._cached_config = fresh
             cfg = {**fresh, **changes}
             try:
+                for k, v in changes.items():
+                    validate_value(k, v)
                 validate_config(cfg)
             except ValueError as err:
                 _drop_sent()
@@ -510,6 +532,13 @@ def validate_config(cfg: dict) -> None:
         ocp         = float(cfg.get("OCP", 0))
     except (TypeError, ValueError) as err:
         raise ValueError(f"Invalid config value: {err}") from err
+
+    # NaN przechodzi każde porównanie poniżej, więc musi być odrzucony wcześniej
+    if not all(
+        math.isfinite(v)
+        for v in (charge_v, charge_ven, disch_v, disch_ven, charge_curr, disch_curr, ocp)
+    ):
+        raise ValueError("Invalid config value: not a finite number")
 
     if charge_v <= charge_ven:
         raise ValueError(f"Charge disable ({charge_v} V) must be > charge enable ({charge_ven} V)")

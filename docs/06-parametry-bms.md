@@ -36,6 +36,8 @@ Integracja stosuje te same reguły co panel web BMS. Wartość łamiąca którą
 | `chargeVen` > `dischV` | |
 | `OCP` ≥ max(`chargeCurr`, `dischCurr`) + 5 A | zabezpieczenie nadprądowe co najmniej 5 A nad prądami pracy |
 
+Każda wartość musi też być liczbą z zakresu podanego w tabeli parametrów. Wynik szablonu `nan` (np. z sensora bez poprawnego odczytu) jest odrzucany z błędem akcji. Zakres i reguły są sprawdzane dwa razy: przy zmianie i tuż przed wysłaniem do BMS.
+
 Gdy zmieniasz kilka zależnych parametrów naraz (np. podnosisz oba napięcia ładowania), integracja sprawdza je **łącznie** — z uwzględnieniem wszystkich zmian czekających na zapis. Jeśli pojedyncza zmiana zostanie odrzucona, zmień najpierw parametr, który „robi miejsce” (np. przy podnoszeniu: najpierw `chargeV`, potem `chargeVen`).
 
 ## Jak działa zapis
