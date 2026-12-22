@@ -1729,4 +1729,15 @@ views:
       - type: entities
         title: Akcje
         entities:
-          - entity: button.linkbms_reset_bms
+          - type: button
+            entity: button.linkbms_reset_bms
+            name: Reset BMS
+            icon: mdi:restart
+            action_name: Resetuj
+            tap_action:
+              action: perform-action
+              perform_action: button.press
+              target:
+                entity_id: button.linkbms_reset_bms
+              confirmation:
+                text: Zrestartować BMS? Na czas restartu bateria może się odłączyć.

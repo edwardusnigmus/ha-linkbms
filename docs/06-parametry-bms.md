@@ -65,9 +65,32 @@ Integracja odczytuje konfigurację co 60 s — zmiana zrobiona w panelu web poja
 
 ## Reset BMS
 
-Przycisk **Reset BMS** (kategoria Konfiguracja) wysyła do BMS komendę restartu — tę samą co przycisk w panelu web. Restart rozłącza styczniki do ponownej inicjalizacji, a encje mogą być na ten czas niedostępne.
+Przycisk **Reset BMS** (kategoria Konfiguracja) wysyła do BMS komendę restartu — tę samą co przycisk w panelu web. Na czas restartu encje mogą być niedostępne, a BMS może rozłączyć styczniki — najlepiej resetować bez ładowania i większego obciążenia.
 
 Przed wysłaniem komendy integracja sprawdza ID urządzenia. Jeśli BMS nie odpowiada albo pod adresem jest inny BMS, Reset nie jest wysyłany, a akcja kończy się błędem.
+
+- **Trwa zapis parametrów** — Reset czeka na jego koniec.
+- **Zmiana parametru czeka na wysłanie (4 s)** — Reset kończy się błędem; ponów za kilka sekund.
+- **BMS nie odpowiedział na Reset** — to nie jest błąd: restartujący się BMS może zerwać połączenie. W logu jest ostrzeżenie `reset command sent, no answer`.
+
+Przycisk na stronie urządzenia i w zwykłym wierszu karty działa **od razu, bez pytania**. Wiersz z potwierdzeniem (jest też w [przykładowym dashboardzie](08-dashboard.md)):
+
+```yaml
+type: entities
+entities:
+  - type: button
+    entity: button.linkbms_reset_bms
+    name: Reset BMS
+    icon: mdi:restart
+    action_name: Resetuj
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.linkbms_reset_bms
+      confirmation:
+        text: Zrestartować BMS?
+```
 
 ## Zmiana parametrów w automatyzacji
 
