@@ -7,7 +7,7 @@
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-blue.svg)](https://www.home-assistant.io)
 [![Licencja](https://img.shields.io/github/license/edwardusnigmus/ha-linkbms)](LICENSE)
 
-Lokalna integracja systemu zarządzania baterią **LinkBMS** ([Schilder Electric](https://schilderelectric.nl)) z Home Assistant.
+Lokalna integracja systemu zarządzania baterią **LinkBMS** z Home Assistant.
 Pokazuje stan całego pakietu, każdego modułu i każdego ogniwa, pozwala zmieniać podstawowe parametry BMS i dba o to, żeby nie zapełniać bazy danych — bez chmury i bez edycji YAML.
 
 > [!IMPORTANT]

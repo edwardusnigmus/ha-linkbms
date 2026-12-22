@@ -2,7 +2,7 @@
 
 ## Czym jest LinkBMS
 
-**LinkBMS** to system zarządzania baterią (BMS) firmy Schilder Electric dla magazynów energii złożonych z wielu modułów. Główny sterownik (master) zbiera dane z modułów (slave'ów) — napięcia każdego ogniwa, temperatury, stan balansowania — i steruje stycznikami oraz komunikacją z inwerterem (CAN).
+**LinkBMS** to system zarządzania baterią (BMS) dla magazynów energii złożonych z wielu modułów. Główny sterownik (master) zbiera dane z modułów (slave'ów) — napięcia każdego ogniwa, temperatury, stan balansowania — i steruje stycznikami oraz komunikacją z inwerterem (CAN).
 
 BMS ma własny panel WWW, dostępny pod adresem urządzenia w sieci lokalnej. Panel pokazuje bieżące dane i pozwala zmieniać ustawienia, ale nie zapisuje historii i nie łączy się z resztą domu.
 
