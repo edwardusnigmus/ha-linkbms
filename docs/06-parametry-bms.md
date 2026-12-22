@@ -1,0 +1,77 @@
+# 6. Parametry BMS
+
+Integracja udostępnia 9 parametrów BMS jako encje `number` w grupie **Konfiguracja** urządzenia pakietu (LinkBMS &lt;ID&gt;).
+Te same parametry można zmieniać w panelu web BMS — obie strony są synchronizowane.
+
+> [!WARNING]
+> Te parametry decydują, kiedy BMS przerywa ładowanie i rozładowanie oraz jaki prąd dopuszcza.
+> Złe wartości mogą prowadzić do przeładowania lub głębokiego rozładowania ogniw. Ustaw je zgodnie ze specyfikacją swoich ogniw.
+
+## Lista parametrów
+
+| Encja (nazwa w HA) | Pole BMS | Znaczenie | Zakres | Krok |
+|---|---|---|---|---|
+| Cell charge disable voltage (SOC 100%) | `chargeV` | napięcie ogniwa, przy którym BMS **wyłącza** ładowanie | 3,00–4,25 V | 0,01 V |
+| Cell charge enable voltage | `chargeVen` | napięcie ogniwa, poniżej którego ładowanie jest **ponownie dozwolone** | 3,00–4,25 V | 0,01 V |
+| Cell discharge disable voltage (SOC 0%) | `dischV` | napięcie ogniwa, przy którym BMS **wyłącza** rozładowanie | 2,20–4,20 V | 0,01 V |
+| Cell discharge enable voltage | `dischVen` | napięcie ogniwa, powyżej którego rozładowanie jest **ponownie dozwolone** | 2,20–4,20 V | 0,01 V |
+| Max charge current | `chargeCurr` | maksymalny prąd ładowania (limit przekazywany do inwertera) | 0–50 A | 0,1 A |
+| Max discharge current | `dischCurr` | maksymalny prąd rozładowania | 0–50 A | 0,1 A |
+| Overcurrent protection | `OCP` | próg zabezpieczenia nadprądowego | 0–60 A | 0,1 A |
+| Balance start cell voltage | `Bstart` | napięcie ogniwa, od którego zaczyna się balansowanie | 2,00–4,50 V | 0,01 V |
+| Balance cell voltage difference | `dVB` | różnica napięć ogniw, od której BMS zaczyna balansować | 0,005–4,5 V | 0,001 V |
+
+Pary `chargeV`/`chargeVen` i `dischV`/`dischVen` tworzą histerezę: po odcięciu BMS nie włącza ponownie ładowania (rozładowania), dopóki napięcie nie wróci za próg „enable”.
+
+## Walidacja
+
+Integracja stosuje te same reguły co panel web BMS. Wartość łamiąca którąkolwiek z nich jest odrzucana **od razu**, z komunikatem w HA — nic nie jest wysyłane do BMS.
+
+| Reguła | Dlaczego |
+|---|---|
+| `chargeV` > `chargeVen` | histereza ładowania |
+| `dischV` < `dischVen` | histereza rozładowania |
+| `dischV` < `chargeV` | odcięcie rozładowania poniżej odcięcia ładowania |
+| `dischVen` < `chargeV` | |
+| `chargeVen` > `dischV` | |
+| `OCP` ≥ max(`chargeCurr`, `dischCurr`) + 5 A | zabezpieczenie nadprądowe co najmniej 5 A nad prądami pracy |
+
+Gdy zmieniasz kilka zależnych parametrów naraz (np. podnosisz oba napięcia ładowania), integracja sprawdza je **łącznie** — z uwzględnieniem wszystkich zmian czekających na zapis. Jeśli pojedyncza zmiana zostanie odrzucona, zmień najpierw parametr, który „robi miejsce” (np. przy podnoszeniu: najpierw `chargeV`, potem `chargeVen`).
+
+## Jak działa zapis
+
+Panel web BMS zapisuje zawsze **całą** konfigurację naraz i integracja robi tak samo. Szybkie kolejne zapisy mogą przeciążyć BMS, dlatego:
+
+1. Zmieniona wartość pojawia się w HA od razu, ale **nie jest jeszcze wysłana**.
+2. Każda kolejna zmiana (dowolnego z 9 parametrów) przesuwa wysyłkę o **4 s**.
+3. 4 s po ostatniej zmianie integracja:
+   - pobiera aktualny `/config.json` z BMS (żeby nie nadpisać zmian zrobionych w międzyczasie w panelu web),
+   - podmienia w nim zmienione pola,
+   - sprawdza walidację,
+   - wysyła **jeden** zapis ze wszystkimi zmianami.
+4. Po zapisie konfiguracja jest odczytywana ponownie, żeby potwierdzić, że BMS przyjął wartości.
+   - Do czasu potwierdzenia HA pokazuje zapisaną wartość (nie „przeskakuje” na starą).
+   - Jeśli BMS nie potwierdzi wartości w ciągu **30 s**, HA wraca do wartości raportowanej przez BMS, a w logu pojawia się ostrzeżenie.
+5. Gdy zapis się nie uda (BMS nie odpowiada, odrzucony zapis), pojawia się powiadomienie **„LinkBMS — błąd zapisu”**, a wartości wracają do stanu z BMS.
+
+## Zmiany z panelu web BMS
+
+Integracja odczytuje konfigurację co 60 s — zmiana zrobiona w panelu web pojawi się w HA najpóźniej po minucie.
+
+## Reset BMS
+
+Przycisk **Reset BMS** (kategoria Konfiguracja) wysyła do BMS komendę restartu — tę samą co przycisk w panelu web. Restart rozłącza styczniki do ponownej inicjalizacji, a encje mogą być na ten czas niedostępne.
+
+## Zmiana parametrów w automatyzacji
+
+Parametry to zwykłe encje `number`, więc można je zmieniać akcją `number.set_value`, np. sezonowo:
+
+```yaml
+action: number.set_value
+target:
+  entity_id: number.linkbms_cell_charge_disable_voltage_soc_100   # dopasuj do swojego entity_id
+data:
+  value: 3.45
+```
+
+Kilka zmian wywołanych jedna po drugiej trafia do BMS jednym zapisem (wspólne opóźnienie 4 s). Kolejność ma znaczenie przy zależnych parametrach — patrz [Walidacja](#walidacja).

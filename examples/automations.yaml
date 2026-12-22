@@ -1,0 +1,95 @@
+# LinkBMS — przykładowe automatyzacje
+#
+# Wklejenie: Ustawienia → Automatyzacje → + Utwórz → ⋮ → Edytuj w YAML (po jednej automatyzacji),
+# albo dopisz do automations.yaml.
+#
+# Dopasuj przed użyciem:
+#  - prefiks encji pakietu: "linkbms_a1b2c3_" → Twoje ID BMS (patrz docs/09-automatyzacje.md)
+#  - usługę powiadomień: notify.notify → np. notify.mobile_app_twoj_telefon
+#  - progi do swojej chemii ogniw (przykłady dla LiFePO4)
+
+# Delta napięć ogniw w pakiecie powyżej 50 mV przez 10 minut
+- alias: "LinkBMS: duża różnica napięć ogniw"
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.linkbms_a1b2c3_cell_voltage_delta
+      above: 0.05
+      for: "00:10:00"
+  actions:
+    - action: notify.notify
+      data:
+        title: "LinkBMS: delta ogniw"
+        message: >-
+          Różnica napięć ogniw: {{ (states('sensor.linkbms_a1b2c3_cell_voltage_delta') | float * 1000) | round(0) }} mV
+          (min {{ states('sensor.linkbms_a1b2c3_cell_voltage_min') }} V
+          — {{ state_attr('sensor.linkbms_a1b2c3_cell_voltage_min', 'ogniwo') }},
+          max {{ states('sensor.linkbms_a1b2c3_cell_voltage_max') }} V
+          — {{ state_attr('sensor.linkbms_a1b2c3_cell_voltage_max', 'ogniwo') }})
+
+# Najwyższe ogniwo zbliża się do górnego progu (LiFePO4)
+- alias: "LinkBMS: wysokie napięcie ogniwa"
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.linkbms_a1b2c3_cell_voltage_max
+      above: 3.55
+      for: "00:01:00"
+  actions:
+    - action: notify.notify
+      data:
+        title: "LinkBMS: wysokie napięcie ogniwa"
+        message: >-
+          Najwyższe ogniwo: {{ states('sensor.linkbms_a1b2c3_cell_voltage_max') }} V
+          ({{ state_attr('sensor.linkbms_a1b2c3_cell_voltage_max', 'ogniwo') }})
+
+# Niski stan naładowania
+- alias: "LinkBMS: niski SOC"
+  triggers:
+    - trigger: numeric_state
+      entity_id: sensor.linkbms_a1b2c3_state_of_charge
+      below: 15
+  actions:
+    - action: notify.notify
+      data:
+        title: "LinkBMS: niski SOC"
+        message: "Stan naładowania: {{ states('sensor.linkbms_a1b2c3_state_of_charge') }} %"
+
+# Styczniki otwarte
+- alias: "LinkBMS: styczniki otwarte"
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.linkbms_a1b2c3_contactors_closed
+      to: "off"
+      for: "00:01:00"
+  actions:
+    - action: notify.notify
+      data:
+        title: "LinkBMS: styczniki otwarte"
+        message: "Styczniki baterii są otwarte od minuty. Status BMS: {{ states('sensor.linkbms_a1b2c3_status') }}"
+
+# Status BMS inny niż RUNNING
+- alias: "LinkBMS: zmiana statusu"
+  triggers:
+    - trigger: state
+      entity_id: sensor.linkbms_a1b2c3_status
+      not_to:
+        - "RUNNING"
+        - "unavailable"
+        - "unknown"
+  actions:
+    - action: notify.notify
+      data:
+        title: "LinkBMS: status {{ trigger.to_state.state }}"
+        message: "Status BMS zmienił się z {{ trigger.from_state.state }} na {{ trigger.to_state.state }}"
+
+# BMS nie odpowiada od 10 minut
+- alias: "LinkBMS: brak komunikacji"
+  triggers:
+    - trigger: state
+      entity_id: sensor.linkbms_a1b2c3_state_of_charge
+      to: "unavailable"
+      for: "00:10:00"
+  actions:
+    - action: notify.notify
+      data:
+        title: "LinkBMS: brak komunikacji"
+        message: "BMS nie odpowiada od 10 minut."

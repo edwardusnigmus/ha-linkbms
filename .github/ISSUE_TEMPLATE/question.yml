@@ -1,0 +1,19 @@
+name: "❓ Pytanie"
+description: "Coś jest niejasne w instalacji, konfiguracji albo działaniu"
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Zanim zapytasz, zajrzyj do [podręcznika](https://github.com/edwardusnigmus/ha-linkbms/blob/main/docs/README.md) — zwłaszcza do rozdziałów [Pytania i odpowiedzi](https://github.com/edwardusnigmus/ha-linkbms/blob/main/docs/11-faq.md) i [Rozwiązywanie problemów](https://github.com/edwardusnigmus/ha-linkbms/blob/main/docs/10-rozwiazywanie-problemow.md).
+  - type: textarea
+    id: question
+    attributes:
+      label: "Pytanie"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Wersja integracji i Home Assistant"
+      placeholder: "np. 1.1.0 / 2026.12.3"

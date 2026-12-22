@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "📖 Podręcznik"
+    url: https://github.com/edwardusnigmus/ha-linkbms/blob/main/docs/README.md
+    about: "Instalacja, konfiguracja, parametry BMS, encje, dashboard, rozwiązywanie problemów"
+  - name: "🔒 Problem z bezpieczeństwem"
+    url: https://github.com/edwardusnigmus/ha-linkbms/security/advisories/new
+    about: "Zgłoś prywatnie — nie w publicznym Issue"

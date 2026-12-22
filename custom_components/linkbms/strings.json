@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Połącz z LinkBMS",
+        "description": "Podaj adres IP lub hostname urządzenia LinkBMS w sieci lokalnej.",
+        "data": {
+          "host": "Adres hosta (np. bms.local lub 192.168.1.100)",
+          "scan_interval": "Interwał odczytu w sekundach (1–30)"
+        }
+      },
+      "reconfigure": {
+        "title": "Zmień adres LinkBMS",
+        "description": "Podaj nowy adres IP lub hostname tego samego urządzenia LinkBMS. Encje i historia zostają bez zmian.",
+        "data": {
+          "host": "Adres hosta (np. bms.local lub 192.168.1.100)"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Nie można połączyć się z LinkBMS. Sprawdź adres i połączenie sieciowe.",
+      "unknown": "Nieznany błąd. Sprawdź logi Home Assistant."
+    },
+    "abort": {
+      "already_configured": "To urządzenie jest już skonfigurowane.",
+      "reconfigure_successful": "Adres został zmieniony.",
+      "wrong_device": "Pod tym adresem odpowiada inne urządzenie LinkBMS. Podaj adres urządzenia skonfigurowanego w tej integracji."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opcje LinkBMS",
+        "description": "Odczyt danych, filtr szumu pomiaru i długość historii. Zmiany działają od razu, bez restartu. Opis wszystkich opcji: docs/konfiguracja.md w repozytorium.",
+        "data": {
+          "scan_interval": "Interwał odczytu w sekundach (1–30)",
+          "avg_window_s": "Okno uśredniania mocy i prądu (s)",
+          "cell_deadband_mv": "Ignoruj zmiany napięcia ogniw do (mV)",
+          "module_deadband_v": "Ignoruj zmiany napięcia modułów do (V)",
+          "temp_deadband_c": "Ignoruj zmiany temperatury do (°C)",
+          "cell_history_days": "Historia napięć ogniw (dni)",
+          "module_history_days": "Historia encji modułów (dni)"
+        },
+        "data_description": {
+          "scan_interval": "Jak często odczytywać dane z BMS.",
+          "avg_window_s": "Moc i prąd trafiają do HA jako średnia z tego okna. Skok większy niż 300 W lub 1 A jest pokazywany od razu. 0 = każdy odczyt.",
+          "cell_deadband_mv": "Mniejsze zmiany są traktowane jako szum pomiaru i nie trafiają do historii. Dotyczy napięć ogniw, min/max ogniw i delt. Szum ±1 mV daje wahania o 2 mV — dlatego zalecane 2 mV; 0 = zapisuj każdą zmianę.",
+          "module_deadband_v": "To samo dla napięcia każdego modułu (slave). Zalecane 0,05 V; 0 = zapisuj każdą zmianę.",
+          "temp_deadband_c": "To samo dla temperatur. 0,1 °C usuwa szum ±0,1 °C; 0 = zapisuj każdą zmianę.",
+          "cell_history_days": "Ile dni szczegółowej historii trzymać dla napięć pojedynczych ogniw. Starsza historia jest usuwana co noc; statystyki długoterminowe (godzinowe min/średnia/max) zostają. 0 = jak cała baza Home Assistant.",
+          "module_history_days": "To samo dla encji modułów: napięcie, delta ogniw, temperatury, balansowanie. 0 = jak cała baza Home Assistant."
+        }
+      }
+    }
+  }
+}

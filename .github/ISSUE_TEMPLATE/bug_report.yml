@@ -1,0 +1,62 @@
+name: "🐞 Zgłoszenie błędu"
+description: "Coś nie działa w integracji LinkBMS"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Dzięki za zgłoszenie. Im więcej szczegółów, tym szybciej da się znaleźć przyczynę.
+        **Plik diagnostyki** zwykle wystarcza do diagnozy: Ustawienia → Urządzenia i usługi → LinkBMS → ⋮ → **Pobierz diagnostykę**.
+        Przed załączeniem możesz usunąć z niego adres IP i ID urządzenia.
+  - type: input
+    id: version
+    attributes:
+      label: "Wersja integracji"
+      placeholder: "np. 1.0.9"
+    validations:
+      required: true
+  - type: input
+    id: ha_version
+    attributes:
+      label: "Wersja Home Assistant"
+      placeholder: "np. 2026.10.2"
+    validations:
+      required: true
+  - type: input
+    id: bms_fw
+    attributes:
+      label: "Firmware LinkBMS"
+      description: "Strona urządzenia w HA → Wersja sprzętu, albo panel web BMS"
+      placeholder: "np. 3025"
+  - type: textarea
+    id: options
+    attributes:
+      label: "Opcje integracji"
+      description: "LinkBMS → Konfiguruj: interwał, okno uśredniania, progi filtra, historia (dni)"
+      placeholder: "np. 10 s / 30 s / 2 mV / 0,05 V / 0,1 °C / 1 d / 0 d"
+  - type: textarea
+    id: description
+    attributes:
+      label: "Opis problemu"
+      description: "Co się dzieje, a czego się spodziewasz?"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Jak odtworzyć"
+      placeholder: |
+        1. ...
+        2. ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Logi"
+      description: |
+        Ustawienia → System → Logi, filtr „linkbms”. Więcej szczegółów po włączeniu logów debug — patrz docs/10-rozwiazywanie-problemow.md.
+      render: text
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: "Plik diagnostyki"
+      description: "Przeciągnij tutaj plik JSON pobrany z HA."

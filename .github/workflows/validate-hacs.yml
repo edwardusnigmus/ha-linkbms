@@ -1,0 +1,24 @@
+name: "Walidacja HACS"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"   # raz w tygodniu (poniedziałek 03:00 UTC)
+
+permissions:
+  contents: read
+
+jobs:
+  hacs:
+    name: "HACS"
+    # HACS sprawdza tylko publiczne repozytoria — w prywatnym krok jest pomijany
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Walidacja HACS"
+        uses: hacs/action@main
+        with:
+          category: integration

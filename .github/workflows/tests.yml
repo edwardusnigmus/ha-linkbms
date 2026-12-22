@@ -1,0 +1,41 @@
+name: "Testy"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    name: "pytest (Python ${{ matrix.python }})"
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.13 → starsza linia HA, 3.14 → aktualna linia HA
+        python: ["3.13", "3.14"]
+    steps:
+      - name: "Pobranie repozytorium"
+        uses: actions/checkout@v4
+
+      - name: "Python ${{ matrix.python }}"
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements_test.txt
+
+      - name: "Instalacja zależności"
+        shell: bash
+        run: |
+          pip install -r requirements_test.txt
+          # habluetooth w wersji, której wymaga zainstalowany HA (nowsza psuje pakiet testowy)
+          CONSTRAINTS="$(python -c 'import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), "package_constraints.txt"))')"
+          pip install habluetooth -c "$CONSTRAINTS"
+
+      - name: "Testy"
+        run: python -m pytest -v

@@ -1,0 +1,21 @@
+name: "Walidacja hassfest"
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hassfest:
+    name: "hassfest"
+    runs-on: ubuntu-latest
+    steps:
+      - name: "Pobranie repozytorium"
+        uses: actions/checkout@v4
+
+      - name: "Walidacja hassfest"
+        uses: home-assistant/actions/hassfest@master
