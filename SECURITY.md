@@ -20,4 +20,4 @@ Poprawki bezpieczeństwa trafiają do najnowszej wersji. Aktualizuj integrację 
 
 - Integracja komunikuje się z BMS wyłącznie w sieci lokalnej, po HTTP (`GET /data.json`, `GET /config.json`, `POST /config`). BMS nie ma uwierzytelniania — każdy w tej sieci może odczytać i zmienić jego ustawienia, z HA lub bez. Rozważ umieszczenie BMS w osobnej sieci (VLAN) dostępnej tylko dla Home Assistant.
 - Integracja nie wysyła danych do internetu.
-- Plik diagnostyki zawiera adres IP i ID BMS — przed publikacją możesz je usunąć.
+- Plik diagnostyki nie zawiera adresu ani ID BMS (od 1.1.6). Pliki ze starszych wersji zawierają je jawnie.

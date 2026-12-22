@@ -18,7 +18,7 @@ Integracja **LinkBMS dla Home Assistant** przenosi dane BMS do Home Assistant (H
 Integracja działa **wyłącznie lokalnie**: Home Assistant odpytuje BMS po HTTP w Twojej sieci. Chmura producenta i internet nie są potrzebne.
 
 > [!IMPORTANT]
-> Integracja jest **nieoficjalna** — nie jest tworzona ani wspierana przez Schilder Electric.
+> Integracja jest **nieoficjalna** i nie jest związana z LinkBMS.
 
 ## Jak to działa
 
