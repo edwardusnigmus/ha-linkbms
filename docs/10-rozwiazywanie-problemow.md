@@ -84,7 +84,7 @@ Albo bez restartu: **Ustawienia → Urządzenia i usługi → LinkBMS → ⋮ �
 
 1. wersję integracji i Home Assistant,
 2. opis: co się dzieje i jak to odtworzyć,
-3. **plik diagnostyki** (**⋮ → Pobierz diagnostykę**) — zawiera surowe odpowiedzi BMS; przed publikacją możesz usunąć z niego IP i ID urządzenia,
+3. **plik diagnostyki** (**⋮ → Pobierz diagnostykę**) — zawiera odpowiedzi BMS, bez adresu i ID urządzenia (od 1.1.6),
 4. fragment logu z `linkbms`.
 
 ## Sieć

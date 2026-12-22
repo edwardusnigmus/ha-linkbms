@@ -98,12 +98,12 @@ ID jest sprawdzane także później, przy każdym odczycie. Gdy pod zapisanym ad
 
 **⋮ → Pobierz diagnostykę** — plik JSON z:
 
-- wersją integracji i ustawieniami (adres, interwał, opcje),
-- surowymi odpowiedziami BMS: `/data.json` i `/config.json`,
+- wersją integracji i ustawieniami (interwał, opcje),
+- odpowiedziami BMS: `/data.json` i `/config.json`,
 - danymi po przetworzeniu przez integrację,
 - stanem kolejki zapisu parametrów.
 
-Dołącz go do [zgłoszenia błędu](https://github.com/edwardusnigmus/ha-linkbms/issues/new/choose). Plik zawiera adres IP i ID Twojego BMS — przed publikacją możesz je usunąć.
+Dołącz go do [zgłoszenia błędu](https://github.com/edwardusnigmus/ha-linkbms/issues/new/choose). Adres i ID BMS są w pliku zastąpione przez `**REDACTED**` (od 1.1.6). Pliki pobrane ze starszych wersji zawierają je jawnie — usuń je przed publikacją.
 
 ## Pojedyncze nieudane odczyty
 

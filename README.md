@@ -11,7 +11,7 @@ Lokalna integracja systemu zarządzania baterią **LinkBMS** ([Schilder Electric
 Pokazuje stan całego pakietu, każdego modułu i każdego ogniwa, pozwala zmieniać podstawowe parametry BMS i dba o to, żeby nie zapełniać bazy danych — bez chmury i bez edycji YAML.
 
 > [!IMPORTANT]
-> Integracja jest **nieoficjalna** i nie jest związana z Schilder Electric.
+> Integracja jest **nieoficjalna** i nie jest związana z LinkBMS.
 > Parametry zapisywane do BMS (napięcia odcięcia, prądy, zabezpieczenie nadprądowe) wpływają bezpośrednio na pracę i bezpieczeństwo baterii. Integracja sprawdza zakresy i zależności między parametrami, ale nie zastąpi wiedzy o Twoim pakiecie.
 
 ## Funkcje

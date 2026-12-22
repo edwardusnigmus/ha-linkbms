@@ -13,6 +13,7 @@ TEXT = {".md", ".py", ".json", ".yaml", ".yml", ".toml", ".txt"}
 EXAMPLE_IDS = {"A1B2C3"}
 EXAMPLE_IPS = {
     "127.0.0.1", "192.168.1.100", "192.168.1.200", "192.168.1.201", "192.168.1.202",
+    "1.2.3.4",  # numer wersji o wyglądzie adresu
 }
 
 ID_PATTERNS = (

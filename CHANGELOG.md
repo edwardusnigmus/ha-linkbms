@@ -5,6 +5,12 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.6 — 2026-12-22
+Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Plik diagnostyki nie zawiera adresu i ID BMS** — są zastąpione przez `**REDACTED**` we wszystkich miejscach, także w nazwie wpisu. Maskowane są również prywatne adresy IP oraz pola z hasłami i nazwą sieci, gdyby BMS je podawał
+- Opis: integracja jest nieoficjalna i nie jest związana z LinkBMS
+
 ## 1.1.5 — 2026-12-22
 Encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione

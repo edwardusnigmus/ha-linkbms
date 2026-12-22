@@ -53,10 +53,10 @@ body:
     attributes:
       label: "Logi"
       description: |
-        Ustawienia → System → Logi, filtr „linkbms”. Więcej szczegółów po włączeniu logów debug — patrz docs/10-rozwiazywanie-problemow.md.
+        Ustawienia → System → Logi, filtr „linkbms”. Więcej szczegółów po włączeniu logów debug — patrz docs/10-rozwiazywanie-problemow.md. Log może zawierać adres i ID BMS — usuń je przed wklejeniem.
       render: text
   - type: textarea
     id: diagnostics
     attributes:
       label: "Plik diagnostyki"
-      description: "Przeciągnij tutaj plik JSON pobrany z HA."
+      description: "Przeciągnij tutaj plik JSON pobrany z HA. Od wersji 1.1.6 nie zawiera adresu ani ID BMS."

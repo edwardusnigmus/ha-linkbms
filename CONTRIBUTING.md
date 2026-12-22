@@ -67,7 +67,7 @@ Na GitHubie robi to workflow **Test na najnowszym HA** — przy każdym push i r
 ## Zasady zmian
 
 - `unique_id` istniejących encji **nie może się zmienić** — inaczej użytkownicy dostaną nowe encje, a dashboardy i historia przestaną działać. Każda taka zmiana to wersja MAJOR i wpis w CHANGELOG.
-- Nowe pola z BMS: najpierw sprawdź je w pliku diagnostyki (surowe `/data.json` i `/config.json`).
+- Nowe pola z BMS: najpierw sprawdź je w pliku diagnostyki (`/data.json` i `/config.json`, bez adresu i ID).
 - Teksty widoczne w UI: zawsze w `translations/en.json`, `translations/pl.json` i `strings.json` (kopia polskiej wersji).
 - Nowe encje, które często się zmieniają, potrzebują filtra szumu albo uśredniania — zobacz `_SYSTEM_DEADBAND` w `sensor.py` i rozdział [Historia i baza danych](docs/05-historia-i-baza-danych.md).
 - Rzadko potrzebne encje: `entity_registry_enabled_default = False` (dotyczy tylko nowych instalacji).
