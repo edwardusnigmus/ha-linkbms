@@ -167,6 +167,10 @@ def _cell_extremes(modules: dict) -> dict:
     }
 
 
+class WrongDeviceError(UpdateFailed):
+    """Pod skonfigurowanym adresem odpowiada inny BMS."""
+
+
 class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
     """Polling /data.json + /config.json oraz kolejka zapisu konfiguracji."""
 
@@ -195,6 +199,13 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         # Tolerancja pojedynczych nieudanych odczytów
         self._last_success: float | None = None
         self._failed_reads: int = 0
+        # ID BMS z config entry. None = nieznane (BMS nie podał ID przy dodawaniu,
+        # wtedy unique_id to adres) — nie ma z czym porównać.
+        unique_id = entry.unique_id
+        self._device_id: str | None = (
+            str(unique_id) if unique_id and unique_id != host else None
+        )
+        self._wrong_device_notified = False
 
         # Kolejka zapisu
         self._pending_writes: dict[str, int | float] = {}
@@ -227,6 +238,11 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         """
         try:
             data = await self._async_fetch_data()
+        except WrongDeviceError as err:
+            # Bez tolerancji: dane innego BMS nie mogą uchodzić za chwilowy brak odczytu
+            self._failed_reads += 1
+            self._notify_wrong_device(str(err))
+            raise
         except UpdateFailed as err:
             self._failed_reads += 1
             if (
@@ -243,11 +259,70 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         if self._failed_reads:
             _LOGGER.debug("LinkBMS read OK after %s failed read(s)", self._failed_reads)
         self._failed_reads = 0
+        if self._wrong_device_notified or self._last_success is None:
+            self._wrong_device_notified = False
+            persistent_notification.async_dismiss(self.hass, self._wrong_device_notification_id)
         self._last_success = time.monotonic()
         return data
 
-    async def _async_fetch_data(self) -> dict:
-        """Pobiera /data.json i /config.json (co CONFIG_POLL_INTERVAL sekund)."""
+    # ------------------------------------------------------------------
+    # Tożsamość BMS
+    # ------------------------------------------------------------------
+
+    def _check_device_id(self, payload: dict) -> bool:
+        """Porównaj pole „id” odpowiedzi z BMS dodanym do integracji.
+
+        True — zgodne (albo nie ma z czym porównać), False — odpowiedź bez ID.
+        Rzuca WrongDeviceError, gdy odpowiada inny BMS.
+        """
+        if self._device_id is None:
+            return True
+        reported = str(payload.get("id") or "").strip()
+        if not reported:
+            return False
+        if reported.casefold() != self._device_id.casefold():
+            raise WrongDeviceError(
+                f"BMS at {self.host} has ID {reported}, expected {self._device_id}"
+            )
+        return True
+
+    async def _async_verify_device(self) -> None:
+        """Sprawdź na świeżym /data.json, że to właściwy BMS. Rzuca ValueError."""
+        try:
+            verified = self._check_device_id(await self._async_fetch_raw_data())
+        except WrongDeviceError as err:
+            self._notify_wrong_device(str(err))
+            raise ValueError(str(err)) from err
+        except UpdateFailed as err:
+            raise ValueError(f"Cannot verify BMS ID: {err}") from err
+        if not verified:
+            raise ValueError("Cannot verify BMS ID: no ID in /data.json")
+
+    @property
+    def _wrong_device_notification_id(self) -> str:
+        return f"{DOMAIN}_wrong_device_{self.config_entry.entry_id}"
+
+    def _notify_wrong_device(self, message: str) -> None:
+        """Jedno powiadomienie na zdarzenie, nie przy każdym odczycie."""
+        if self._wrong_device_notified:
+            return
+        self._wrong_device_notified = True
+        persistent_notification.async_create(
+            self.hass,
+            "Pod adresem skonfigurowanym w integracji odpowiada inny BMS. "
+            "Odczyt, zapis parametrów i Reset są wstrzymane.\n\n"
+            f"{message}\n\n"
+            "Podaj właściwy adres: LinkBMS → ⋮ → Zmień konfigurację.",
+            title="LinkBMS — inne urządzenie",
+            notification_id=self._wrong_device_notification_id,
+        )
+
+    # ------------------------------------------------------------------
+    # Odczyt
+    # ------------------------------------------------------------------
+
+    async def _async_fetch_raw_data(self) -> dict:
+        """Pobierz surowy /data.json."""
         url_data = f"{self._base_url}{URL_DATA}"
         try:
             async with self.session.get(url_data, timeout=self._timeout) as resp:
@@ -261,6 +336,12 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
 
         if not isinstance(raw, dict):
             raise UpdateFailed(f"Unexpected payload from {url_data}")
+        return raw
+
+    async def _async_fetch_data(self) -> dict:
+        """Pobiera /data.json i /config.json (co CONFIG_POLL_INTERVAL sekund)."""
+        raw = await self._async_fetch_raw_data()
+        self._check_device_id(raw)
         self.last_raw_data = raw  # surowy /data.json — do diagnostyki
 
         # --- /config.json — co CONFIG_POLL_INTERVAL lub od razu po zapisie ---
@@ -397,8 +478,11 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
                         del self._pending_writes[k]
 
             # Świeży config — web panel mógł coś zmienić od ostatniego pollu.
+            # Musi pochodzić z tego samego BMS, który dodano do integracji.
             try:
                 fresh = await self.async_fetch_config()
+                if not self._check_device_id(fresh):
+                    await self._async_verify_device()
             except ValueError as err:
                 _drop_sent()
                 self._notify_write_error(f"Cannot read config from BMS: {err}")
@@ -471,7 +555,7 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
     # ------------------------------------------------------------------
 
     async def async_fetch_config(self) -> dict:
-        """Pobierz aktualną konfigurację z /config.json."""
+        """Pobierz aktualną konfigurację z /config.json (tylko z właściwego BMS)."""
         url = f"{self._base_url}{URL_CONFIG}"
         try:
             async with self.session.get(url, timeout=self._timeout) as resp:
@@ -484,6 +568,11 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             raise ValueError(f"Cannot fetch config: {err}") from err
         if not isinstance(data, dict):
             raise ValueError("Unexpected /config.json payload")
+        try:
+            self._check_device_id(data)
+        except WrongDeviceError as err:
+            self._notify_wrong_device(str(err))
+            raise ValueError(str(err)) from err
         return data
 
     async def async_post_config(self, config: dict) -> None:
@@ -506,7 +595,8 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             raise ValueError(f"Cannot post config: {err}") from err
 
     async def async_reset_bms(self) -> None:
-        """Wyślij komendę resetu BMS."""
+        """Wyślij komendę resetu BMS — tylko do BMS dodanego do integracji."""
+        await self._async_verify_device()
         url = f"{self._base_url}{URL_CONFIG_POST}"
         form = aiohttp.FormData()
         form.add_field("resetBms", "")

@@ -48,6 +48,7 @@ Panel web BMS zapisuje zawsze **całą** konfigurację naraz i integracja robi t
 2. Każda kolejna zmiana (dowolnego z 9 parametrów) przesuwa wysyłkę o **4 s**.
 3. 4 s po ostatniej zmianie integracja:
    - pobiera aktualny `/config.json` z BMS (żeby nie nadpisać zmian zrobionych w międzyczasie w panelu web),
+   - sprawdza po ID, czy to ten sam BMS,
    - podmienia w nim zmienione pola,
    - sprawdza walidację,
    - wysyła **jeden** zapis ze wszystkimi zmianami.
@@ -63,6 +64,8 @@ Integracja odczytuje konfigurację co 60 s — zmiana zrobiona w panelu web poja
 ## Reset BMS
 
 Przycisk **Reset BMS** (kategoria Konfiguracja) wysyła do BMS komendę restartu — tę samą co przycisk w panelu web. Restart rozłącza styczniki do ponownej inicjalizacji, a encje mogą być na ten czas niedostępne.
+
+Przed wysłaniem komendy integracja sprawdza ID urządzenia. Jeśli BMS nie odpowiada albo pod adresem jest inny BMS, Reset nie jest wysyłany, a akcja kończy się błędem.
 
 ## Zmiana parametrów w automatyzacji
 
