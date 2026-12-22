@@ -1,8 +1,6 @@
 """Przyciski akcji BMS."""
 from __future__ import annotations
 
-import logging
-
 from homeassistant.components.button import ButtonDeviceClass, ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
@@ -14,8 +12,6 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import LinkBMSCoordinator
 from .sensor import system_device_info
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -51,4 +47,3 @@ class LinkBMSResetButton(CoordinatorEntity, ButtonEntity):
             await self.coordinator.async_reset_bms()
         except ValueError as err:
             raise HomeAssistantError(f"Cannot reset BMS: {err}") from err
-        _LOGGER.info("LinkBMS reset command sent")

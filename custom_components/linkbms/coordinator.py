@@ -223,6 +223,7 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         self._cancel_confirm_timer: Callable[[], None] | None = None
         # Ostatni zapis się nie udał — potwierdzenie innego pola nie usuwa powiadomienia
         self._write_failed = False
+        self._reset_running = False
 
         super().__init__(
             hass,
@@ -702,19 +703,47 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             raise WriteUncertainError(f"connection lost: {err}") from err
 
     async def async_reset_bms(self) -> None:
-        """Wyślij komendę resetu BMS — tylko do BMS dodanego do integracji."""
-        await self._async_verify_device()
+        """
+        Wyślij komendę resetu BMS — tylko do BMS dodanego do integracji.
+
+        Wspólna blokada z zapisem: Reset czeka na koniec trwającego zapisu.
+        Rzuca ValueError, gdy reset nie został wysłany albo BMS odpowiedział błędem.
+        """
+        if self._reset_running:
+            raise ValueError("reset already in progress")
+        self._reset_running = True
+        try:
+            async with self._write_lock:
+                if self._pending_writes:
+                    raise ValueError(
+                        "parameter changes are waiting to be written, try again in a few seconds"
+                    )
+                await self._async_verify_device()
+                await self._async_post_reset()
+                # Po restarcie odczytaj parametry od razu, nie po 60 s
+                self._last_config_fetch = None
+        finally:
+            self._reset_running = False
+
+    async def _async_post_reset(self) -> None:
         url = f"{self._base_url}{URL_CONFIG_POST}"
         form = aiohttp.FormData()
         form.add_field("resetBms", "")
         try:
             async with self.session.post(url, data=form, timeout=self._timeout) as resp:
                 if resp.status not in (200, 302):
-                    raise ValueError(f"Reset failed: HTTP {resp.status}")
-        except TimeoutError as err:
-            raise ValueError("Reset timeout") from err
-        except aiohttp.ClientError as err:
-            raise ValueError(f"Cannot reset BMS: {err}") from err
+                    raise ValueError(f"HTTP {resp.status}")
+        except aiohttp.ClientConnectorError as err:
+            # Połączenie nie powstało — BMS nic nie dostał
+            raise ValueError(str(err)) from err
+        except (TimeoutError, aiohttp.ClientError) as err:
+            # Restartujący się BMS może nie zdążyć odpowiedzieć
+            _LOGGER.warning(
+                "LinkBMS reset command sent, no answer from BMS (%s) — "
+                "it may be restarting", err or "timeout",
+            )
+        else:
+            _LOGGER.info("LinkBMS reset command accepted")
 
 
 def validate_config(cfg: dict) -> None:

@@ -5,6 +5,14 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.5 — 2026-12-22
+Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Reset BMS nie wchodzi w trakcie zapisu parametrów** — czeka na jego koniec, a gdy zmiana dopiero czeka na wysłanie (4 s), kończy się błędem z prośbą o ponowienie
+- Drugie naciśnięcie w trakcie trwającego Resetu nie wysyła kolejnej komendy
+- Brak odpowiedzi na Reset (BMS restartuje się i zrywa połączenie) nie jest już błędem, tylko ostrzeżeniem w logu
+- Przykładowy dashboard: Reset BMS pyta o potwierdzenie. W już używanym dashboardzie trzeba podmienić ten fragment ręcznie
+
 ## 1.1.4 — 2026-12-22
 Encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione
