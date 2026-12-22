@@ -38,8 +38,9 @@ Encje modułów powstają przy starcie integracji. Jeśli moduł nie odpowiadał
 ## Zmiana parametru „wraca” do starej wartości
 
 - Zapis odbywa się 4 s po ostatniej zmianie — w tym czasie wartość nie jest jeszcze w BMS.
-- Jeśli wartość wróciła po ok. 30 s, BMS jej nie przyjął — w logu jest ostrzeżenie `not confirmed by BMS`.
+- Jeśli wartość wróciła po ok. 30 s, BMS odpowiadał, ale nadal podawał inną wartość. Powiadomienie **„LinkBMS — błąd zapisu”** pokazuje obie wartości, a w logu jest `not confirmed by BMS`.
 - Jeśli pojawiło się powiadomienie **„LinkBMS — błąd zapisu”**, przyczyna jest w jego treści (brak połączenia, odrzucony zapis, reguła walidacji).
+- Powiadomienie **„LinkBMS — zapis niepotwierdzony”** oznacza, że BMS nie odpowiada na odczyt parametrów. Nie wysyłaj zmiany ponownie — wynik pojawi się po pierwszym udanym odczycie.
 
 Opis mechanizmu: [Parametry BMS](06-parametry-bms.md#jak-działa-zapis).
 
@@ -93,7 +94,7 @@ Integracja komunikuje się z BMS wyłącznie lokalnie, po HTTP:
 | Zapytanie | Kiedy |
 |---|---|
 | `GET /data.json` | co interwał odczytu (1–30 s) |
-| `GET /config.json` | co 60 s i po każdym zapisie |
+| `GET /config.json` | co 60 s; po zapisie co 3 s aż do potwierdzenia (do 30 s) |
 | `POST /config` | zapis parametrów, Reset BMS |
 
 Internet nie jest potrzebny. BMS niezależnie łączy się z chmurą producenta (MQTT/TLS, port 8883) — blokada tego ruchu na routerze nie wpływa na integrację.

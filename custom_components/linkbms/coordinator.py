@@ -36,7 +36,9 @@ _LOGGER = logging.getLogger(__name__)
 # Opóźnienie zapisu: każda zmiana dowolnego parametru resetuje wspólny timer,
 # po jego upływie wszystkie zmiany idą do BMS jednym POST-em.
 WRITE_DEBOUNCE_DELAY = 4
-# Jak długo trzymać zapisaną wartość, jeśli /config.json jej nie potwierdza.
+# Po zapisie /config.json jest czytany co CONFIRM_INTERVAL sekund, aż BMS potwierdzi
+# wartości. Odczyt po CONFIRM_TIMEOUT, który ich nie zawiera, oznacza odrzucenie.
+CONFIRM_INTERVAL = 3
 CONFIRM_TIMEOUT = 30
 
 # Pojedyncze nieudane odczyty: przez tyle sekund od ostatniego udanego odczytu
@@ -167,6 +169,10 @@ def _cell_extremes(modules: dict) -> dict:
     }
 
 
+class WriteUncertainError(ValueError):
+    """Żądanie zapisu wysłane, ale bez odpowiedzi — BMS mógł zapisać wartości."""
+
+
 class WrongDeviceError(UpdateFailed):
     """Pod skonfigurowanym adresem odpowiada inny BMS."""
 
@@ -186,7 +192,9 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         self.session = async_get_clientsession(hass)
         self._timeout = aiohttp.ClientTimeout(total=DEFAULT_TIMEOUT)
         self._cached_config: dict = {}
-        self._last_config_fetch: float = 0.0
+        # None = jeszcze nie czytano. Nie 0.0: time.monotonic() liczy od startu hosta,
+        # więc przez pierwszą minutę po włączeniu 0.0 oznaczałoby „czytano przed chwilą”.
+        self._last_config_fetch: float | None = None
         self.last_raw_data: dict = {}
         # ID urządzenia pakietu w rejestrze HA — moduły wskazują na nie przez via_device_id
         self.pack_device_id: str | None = None
@@ -212,6 +220,9 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         self._confirmed: dict[str, tuple[int | float, float]] = {}  # field -> (value, deadline)
         self._write_lock = asyncio.Lock()
         self._cancel_write_timer: Callable[[], None] | None = None
+        self._cancel_confirm_timer: Callable[[], None] | None = None
+        # Ostatni zapis się nie udał — potwierdzenie innego pola nie usuwa powiadomienia
+        self._write_failed = False
 
         super().__init__(
             hass,
@@ -344,13 +355,16 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         self._check_device_id(raw)
         self.last_raw_data = raw  # surowy /data.json — do diagnostyki
 
-        # --- /config.json — co CONFIG_POLL_INTERVAL lub od razu po zapisie ---
+        # --- /config.json — co CONFIG_POLL_INTERVAL (po zapisie czyta _async_confirm_writes) ---
         now = time.monotonic()
-        if (now - self._last_config_fetch) >= CONFIG_POLL_INTERVAL:
+        if (
+            self._last_config_fetch is None
+            or now - self._last_config_fetch >= CONFIG_POLL_INTERVAL
+        ):
             # Timestamp aktualizowany przed próbą — brak zapętlenia przy offline BMS
             self._last_config_fetch = now
             try:
-                self._cached_config = await self.async_fetch_config()
+                self._store_config(await self.async_fetch_config(), now)
             except ValueError as err:
                 _LOGGER.debug("Cannot fetch /config.json: %s", err)
 
@@ -413,24 +427,36 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         """
         Zwraca NOWY słownik configu.
 
-        Wartości zapisane przez HA, których /config.json jeszcze nie potwierdził,
+        Wartości wysłane przez HA, których BMS jeszcze nie potwierdził,
         są nakładane na cache — dzięki temu polling nie cofa ich w UI.
-        Po potwierdzeniu lub po CONFIRM_TIMEOUT nakładka znika.
         """
-        cfg = dict(self._cached_config)
-        now = time.monotonic()
+        return {
+            **self._cached_config,
+            **{field: value for field, (value, _deadline) in self._confirmed.items()},
+        }
+
+    def _store_config(self, config: dict, read_at: float) -> None:
+        """
+        Zapamiętaj udany odczyt /config.json i rozlicz wysłane wartości.
+
+        O odrzuceniu decyduje wyłącznie odczyt rozpoczęty po terminie —
+        brak odczytu ani stary cache nie są dowodem, że BMS nie zapisał wartości.
+        """
+        self._cached_config = config
+        if not self._confirmed:
+            return
+        rejected: dict[str, int | float] = {}
         for field, (value, deadline) in list(self._confirmed.items()):
-            if _values_equal(field, cfg.get(field), value):
+            if _values_equal(field, config.get(field), value):
                 del self._confirmed[field]
-            elif now >= deadline:
+                _LOGGER.info("LinkBMS: %s = %s confirmed by BMS", field, value)
+            elif read_at >= deadline:
                 del self._confirmed[field]
-                _LOGGER.warning(
-                    "LinkBMS: %s = %s not confirmed by BMS (BMS reports %s)",
-                    field, value, cfg.get(field),
-                )
-            else:
-                cfg[field] = value
-        return cfg
+                rejected[field] = value
+        if rejected:
+            self._notify_rejected(rejected)
+        elif not self._confirmed and not self._write_failed:
+            persistent_notification.async_dismiss(self.hass, self._notification_id)
 
     # ------------------------------------------------------------------
     # Kolejka zapisu konfiguracji (wspólny debounce dla wszystkich pól)
@@ -479,6 +505,7 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
 
             # Świeży config — web panel mógł coś zmienić od ostatniego pollu.
             # Musi pochodzić z tego samego BMS, który dodano do integracji.
+            read_at = time.monotonic()
             try:
                 fresh = await self.async_fetch_config()
                 if not self._check_device_id(fresh):
@@ -488,9 +515,11 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
                 self._notify_write_error(f"Cannot read config from BMS: {err}")
                 return
 
-            # Cache = stan raportowany przez BMS; zapisane wartości idą przez _confirmed
-            self._cached_config = fresh
-            cfg = {**fresh, **changes}
+            # Cache = stan raportowany przez BMS; zapisane wartości idą przez _confirmed.
+            # Poprzedni zapis, którego BMS jeszcze nie pokazuje, też musi być w tym
+            # zapisie — formularz zawiera wszystkie pola i cofnąłby go do starej wartości.
+            self._store_config(fresh, read_at)
+            cfg = {**self._config_with_confirmed(), **changes}
             try:
                 for k, v in changes.items():
                     validate_value(k, v)
@@ -503,31 +532,105 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
             _LOGGER.debug("LinkBMS writing config changes: %s", changes)
             try:
                 await self.async_post_config(cfg)
+            except WriteUncertainError as err:
+                _LOGGER.warning(
+                    "LinkBMS: no answer to config write (%s), checking what BMS saved: %s",
+                    err, changes,
+                )
             except ValueError as err:
                 _drop_sent()
+                self._last_config_fetch = None  # stan BMS przy najbliższym odczycie
                 self._notify_write_error(str(err))
                 return
+            else:
+                _LOGGER.info("LinkBMS config sent: %s", changes)
 
+            self._write_failed = False
             deadline = time.monotonic() + CONFIRM_TIMEOUT
-            for k, v in changes.items():
+            for k, v in {**{f: v for f, (v, _) in self._confirmed.items()}, **changes}.items():
                 self._confirmed[k] = (v, deadline)
             _drop_sent()
             # Od razu pokaż zapisane wartości (bez mignięcia starych przed pollingiem)
-            if self.data is not None:
-                self.data = {**self.data, "config": self._config_with_confirmed()}
-            self.async_update_listeners()
-            persistent_notification.async_dismiss(self.hass, self._notification_id)
-            _LOGGER.info("LinkBMS config written: %s", changes)
+            self._publish_config()
 
-        # Następny polling od razu pobierze /config.json i potwierdzi zapis
-        self._last_config_fetch = 0.0
-        await self.async_request_refresh()
+        await self._async_confirm_writes()
+
+    @callback
+    def _publish_config(self) -> None:
+        if self.data is not None:
+            self.data = {**self.data, "config": self._config_with_confirmed()}
+        self.async_update_listeners()
+
+    async def _async_confirm_writes(self, _now: datetime | None = None) -> None:
+        """Czytaj /config.json, aż BMS potwierdzi wysłane wartości albo minie termin."""
+        self._cancel_confirm_timers()
+        async with self._write_lock:
+            if self._shutdown_requested or not self._confirmed:
+                return
+            read_at = time.monotonic()
+            self._last_config_fetch = read_at
+            try:
+                fresh = await self.async_fetch_config()
+            except ValueError as err:
+                _LOGGER.debug("Cannot read /config.json after write: %s", err)
+                if read_at >= max(deadline for _, deadline in self._confirmed.values()):
+                    # Rozliczy to pierwszy udany odczyt w zwykłym pollingu
+                    self._last_config_fetch = None
+                    self._notify_unverified()
+                    return
+            else:
+                self._store_config(fresh, read_at)
+                self._publish_config()
+            if self._confirmed and not self._shutdown_requested:
+                self._cancel_confirm_timers()
+                self._cancel_confirm_timer = async_call_later(
+                    self.hass, CONFIRM_INTERVAL, self._async_confirm_writes
+                )
+
+    @callback
+    def _cancel_confirm_timers(self) -> None:
+        if self._cancel_confirm_timer:
+            self._cancel_confirm_timer()
+            self._cancel_confirm_timer = None
 
     @property
     def _notification_id(self) -> str:
         return f"{DOMAIN}_write_error_{self.config_entry.entry_id}"
 
+    def _notify_rejected(self, rejected: dict[str, int | float]) -> None:
+        """BMS odpowiada, ale po CONFIRM_TIMEOUT nadal podaje inne wartości."""
+        self._write_failed = True
+        lines = []
+        for field, value in rejected.items():
+            reported = self._cached_config.get(field)
+            _LOGGER.warning(
+                "LinkBMS: %s = %s not confirmed by BMS (BMS reports %s)",
+                field, value, reported,
+            )
+            lines.append(f"- {CONFIG_FIELDS[field]['name']}: wysłano {value}, BMS podaje {reported}")
+        persistent_notification.async_create(
+            self.hass,
+            "BMS nie przyjął zmiany parametrów. HA pokazuje wartości z BMS.\n\n"
+            + "\n".join(lines),
+            title="LinkBMS — błąd zapisu",
+            notification_id=self._notification_id,
+        )
+
+    def _notify_unverified(self) -> None:
+        """Po zapisie nie udał się żaden odczyt — wynik jest nieznany."""
+        fields = ", ".join(CONFIG_FIELDS[f]["name"] for f in self._confirmed)
+        _LOGGER.warning("LinkBMS: result of config write unknown, BMS does not answer")
+        persistent_notification.async_create(
+            self.hass,
+            "Nie wiadomo, czy BMS zapisał zmianę, bo nie odpowiada na odczyt parametrów. "
+            "Wynik zostanie sprawdzony przy najbliższym udanym odczycie.\n\n"
+            f"Dotyczy: {fields}",
+            title="LinkBMS — zapis niepotwierdzony",
+            notification_id=self._notification_id,
+        )
+
     def _notify_write_error(self, message: str) -> None:
+        self._write_failed = True
         _LOGGER.error("LinkBMS config write failed: %s", message)
         persistent_notification.async_create(
             self.hass,
@@ -539,7 +642,8 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
         self.async_update_listeners()
 
     async def async_shutdown(self) -> None:
-        """Anuluj zaplanowany zapis przy wyładowaniu integracji."""
+        """Anuluj zaplanowany zapis i potwierdzanie przy wyładowaniu integracji."""
+        self._cancel_confirm_timers()
         if self._cancel_write_timer:
             self._cancel_write_timer()
             self._cancel_write_timer = None
@@ -590,9 +694,12 @@ class LinkBMSCoordinator(DataUpdateCoordinator[dict]):
                 if resp.status not in (200, 302):
                     raise ValueError(f"POST failed: HTTP {resp.status}")
         except TimeoutError as err:
-            raise ValueError("POST timeout") from err
-        except aiohttp.ClientError as err:
+            raise WriteUncertainError("POST timeout") from err
+        except aiohttp.ClientConnectorError as err:
+            # Połączenie nie powstało — BMS nic nie dostał
             raise ValueError(f"Cannot post config: {err}") from err
+        except aiohttp.ClientError as err:
+            raise WriteUncertainError(f"connection lost: {err}") from err
 
     async def async_reset_bms(self) -> None:
         """Wyślij komendę resetu BMS — tylko do BMS dodanego do integracji."""

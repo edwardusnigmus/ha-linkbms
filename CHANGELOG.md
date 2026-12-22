@@ -5,6 +5,17 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.4 — 2026-12-22
+Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Wynik zapisu zawsze wynika z odczytu BMS:**
+  - po zapisie `/config.json` jest czytany od razu i co 3 s, aż BMS potwierdzi wartości (wcześniej jeden odczyt, a następny po 60 s)
+  - brak odpowiedzi na zapis (timeout, zerwane połączenie) nie oznacza już błędu — integracja sprawdza, co BMS zapisał
+  - gdy po 30 s BMS nadal podaje inną wartość, pojawia się powiadomienie z wartością wysłaną i wartością z BMS (wcześniej tylko wpis w logu)
+  - gdy BMS nie odpowiada na odczyt, powiadomienie mówi, że wynik jest nieznany; rozstrzyga go pierwszy udany odczyt
+- Kolejna zmiana, wysłana zanim BMS pokaże poprzednią, nie cofa poprzedniej
+- Parametry BMS są odczytywane od razu także wtedy, gdy HA startuje w ciągu minuty od włączenia komputera
+
 ## 1.1.3 — 2026-12-22
 Encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione
