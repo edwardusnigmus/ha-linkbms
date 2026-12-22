@@ -75,7 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: LinkBMSConfigEntry) -> b
     )
     coordinator.pack_device_id = pack_device.id
 
-    entry.async_on_unload(entry.add_update_listener(_async_update_options))
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Krótsza historia ogniw / modułów (opcje „Historia … (dni)”)
@@ -88,9 +88,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: LinkBMSConfigEntry) -> 
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
-async def _async_update_options(hass: HomeAssistant, entry: LinkBMSConfigEntry) -> None:
-    """Reaguj na zmianę opcji bez restartu HA."""
+async def _async_entry_updated(hass: HomeAssistant, entry: LinkBMSConfigEntry) -> None:
+    """Zmiana adresu przeładowuje integrację, zmiana opcji działa bez przeładowania."""
     coordinator = entry.runtime_data
+    if entry.data[CONF_HOST] != coordinator.host:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+        return
     coordinator.update_interval_seconds(_scan_interval(entry))
     _apply_deadband(coordinator, entry)
     await coordinator.async_refresh()

@@ -5,6 +5,13 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.7 — 2026-12-22
+Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Zmiana adresu BMS** (⋮ → Zmień konfigurację) nie wywołuje w logu ostrzeżenia o przestarzałym API („has an update listener and should use it for scheduling a reload”) i przeładowuje integrację tylko raz
+### Dodane
+- Test startowy na najnowszym HA sprawdza też zmianę adresu
+
 ## 1.1.6 — 2026-12-22
 Encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione
