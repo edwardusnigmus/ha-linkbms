@@ -118,9 +118,15 @@ class LinkBMSConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 # Pod nowym adresem musi być ten sam BMS
                 await self.async_set_unique_id(device_id)
                 self._abort_if_unique_id_mismatch(reason="wrong_device")
-                return self.async_update_reload_and_abort(
-                    entry, data_updates={CONF_HOST: host}
+                changed = self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_HOST: host}
                 )
+                # Działającą integrację przeładowuje jej listener (__init__.py).
+                # Tu tylko wtedy, gdy listenera nie ma, bo integracja nie wstała
+                # (np. stary adres nie odpowiada), albo adres się nie zmienił.
+                if not (changed and entry.update_listeners):
+                    self.hass.config_entries.async_schedule_reload(entry.entry_id)
+                return self.async_abort(reason="reconfigure_successful")
 
         schema = vol.Schema(
             {vol.Required(CONF_HOST, default=entry.data.get(CONF_HOST, DEFAULT_HOST)): str}

@@ -5,6 +5,7 @@ HA w tyle. Ten skrypt uruchamia zainstalowany (najnowszy) Home Assistant, tak ja
 z lokalnym serwerem HTTP podającym dane z tests/fixtures/, i kończy się błędem, gdy:
   - integracja się nie załaduje,
   - moduły nie są podpięte pod urządzenie pakietu,
+  - zmiana adresu BMS (⋮ → Zmień konfigurację) nie działa,
   - w logu jest jakiekolwiek ostrzeżenie lub błąd dotyczący linkbms
     (np. „Detected that custom integration 'linkbms' calls … deprecated …”).
 
@@ -111,6 +112,24 @@ async def main() -> None:
         except ImportError:
             print("skracanie historii: brak w tej wersji")
 
+    # Zmiana adresu, jak w UI: ten sam udawany BMS pod inną nazwą hosta
+    address_ok = None
+    if entry.state is ConfigEntryState.LOADED:
+        old_coordinator = entry.runtime_data
+        new_host = f"localhost:{port}"
+        flow = await hass.config_entries.flow.async_init(
+            "linkbms", context={"source": "reconfigure", "entry_id": entry.entry_id}
+        )
+        res = await hass.config_entries.flow.async_configure(flow["flow_id"], {"host": new_host})
+        await hass.async_block_till_done()
+        address_ok = (
+            res.get("reason") == "reconfigure_successful"
+            and entry.state is ConfigEntryState.LOADED
+            and entry.runtime_data is not old_coordinator
+            and entry.runtime_data.host == new_host
+        )
+        print("zmiana adresu:", "OK" if address_ok else res)
+
     devs = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
     ents = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
     pack = next((d for d in devs if d.name == "LinkBMS A1B2C3"), None)
@@ -139,6 +158,8 @@ async def main() -> None:
         problems.append(f"ostrzeżenia/błędy w logu: {len(warn)}")
     if options_ok is False:
         problems.append("formularz opcji nie zapisuje")
+    if address_ok is False:
+        problems.append("zmiana adresu nie działa")
     if problems:
         print("WYNIK: BŁĄD —", "; ".join(problems))
         sys.exit(1)
