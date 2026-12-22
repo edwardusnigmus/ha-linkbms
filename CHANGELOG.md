@@ -10,6 +10,7 @@ Wersja porządkuje repozytorium. Działanie integracji, encje, `entity_id`, `uni
 ### Poprawione
 - Dokumentacja, dane testowe i przykłady nie zawierają danych z prawdziwej instalacji: przykładowe ID to `A1B2C3`, `tests/fixtures/config.json` ma fikcyjne wartości, a opisy zapisów do bazy są ogólne
 - Przykładowy dashboard: kolory ogniw dla zakresu 3,20–3,45 V zamiast wąskiego okna jednego pakietu
+- Testy na GitHubie: zgodna wersja `habluetooth` (HA 2026.10), walidacja HACS pomijana, dopóki repozytorium jest prywatne
 ### Dodane
 - Test `tests/test_repo_data.py`: zatrzymuje ID BMS i adresy IP inne niż przykładowe
 

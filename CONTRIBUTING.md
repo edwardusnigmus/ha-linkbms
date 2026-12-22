@@ -41,6 +41,12 @@ pip install -r requirements_test.txt
 python -m pytest
 ```
 
+Jeśli wszystkie testy kończą się błędem `habluetooth.util … recover_adapter`, zainstaluj wersję wymaganą przez HA:
+
+```bash
+pip install habluetooth -c "$(python -c 'import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), "package_constraints.txt"))')"
+```
+
 Dane w `tests/fixtures/` są **syntetyczne** (fikcyjny BMS `A1B2C3`, 4 moduły po 16 ogniw): struktura kluczy jak w firmware LinkBMS, wartości wygenerowane. Nie dodawaj do repozytorium danych z prawdziwej instalacji.
 
 Testy uruchamiają się automatycznie na GitHubie przy każdym push i pull request (Python 3.13 i 3.14).
