@@ -1,6 +1,6 @@
 [project]
 name = "ha-linkbms"
-description = "Integracja Home Assistant dla LinkBMS (Schilder Electric) — nieoficjalna"
+description = "Integracja Home Assistant dla LinkBMS — nieoficjalna"
 requires-python = ">=3.13"
 dynamic = ["version"]
 
