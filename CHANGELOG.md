@@ -5,6 +5,13 @@ Numeracja: `MAJOR.MINOR.PATCH`
 - **MINOR** (1.**x**.0) — nowe funkcje, nowe encje, zgodne wstecz
 - **MAJOR** (**x**.0.0) — zmiany łamiące zgodność (np. zmiana `unique_id`, usunięte encje)
 
+## 1.1.2 — 2026-12-22
+Encje, `entity_id`, `unique_id` i historia bez zmian.
+### Poprawione
+- **Zapis do BMS odrzuca `nan`** — np. gdy szablon w `number.set_value` bierze wartość z sensora o stanie `nan`. Wcześniej taka wartość przechodziła walidację i trafiała do BMS
+- Zakres każdej zmienianej wartości jest sprawdzany w integracji dwa razy: przy zmianie i tuż przed wysłaniem do BMS
+- Zapis jest wstrzymywany także wtedy, gdy jeden z parametrów napięcia lub prądu odczytanych z BMS nie jest poprawną liczbą
+
 ## 1.1.1 — 2026-12-22
 Wersja porządkuje repozytorium. Działanie integracji, encje, `entity_id`, `unique_id` i historia bez zmian.
 ### Poprawione

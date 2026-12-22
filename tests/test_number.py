@@ -5,9 +5,14 @@ import asyncio
 from datetime import timedelta
 
 import pytest
+from homeassistant.setup import async_setup_component
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.linkbms.const import CONFIG_FIELDS
+from custom_components.linkbms.coordinator import validate_value
 
 from .conftest import BASE, CONFIG, DATA, serve
 
@@ -111,3 +116,67 @@ async def test_reset_button(hass, aioclient_mock, setup_entry):
     )
     posts = _posts(aioclient_mock)
     assert len(posts) == 1 and "resetBms" in _form(posts[0])
+
+
+ALL_FIELDS = sorted(CONFIG_FIELDS)
+
+
+@pytest.mark.parametrize("field", ALL_FIELDS)
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf"])
+async def test_not_a_number_rejected(hass, aioclient_mock, setup_entry, field, bad):
+    """NaN przechodzi porównania min/max w HA — musi go odrzucić integracja."""
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "number", "linkbms", f"{setup_entry.entry_id}_config_{field}"
+    )
+    before = hass.states.get(entity_id).state
+    with pytest.raises(ServiceValidationError):
+        await _set(hass, entity_id, bad)
+    await _flush(hass)
+    assert not _posts(aioclient_mock)
+    assert hass.states.get(entity_id).state == before
+
+
+@pytest.mark.parametrize("template", [
+    "{{ states('sensor.zrodlo') }}",
+    "{{ states('sensor.zrodlo') | float }}",
+    "{{ states('sensor.zrodlo') | float(3.45) }}",
+])
+async def test_nan_from_template_rejected(hass, aioclient_mock, setup_entry, template):
+    hass.states.async_set("sensor.zrodlo", "nan")
+    assert await async_setup_component(hass, "script", {"script": {"zapis": {"sequence": [{
+        "action": "number.set_value",
+        "target": {"entity_id": CHARGE_V},
+        "data": {"value": template},
+    }]}}})
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call("script", "zapis", {}, blocking=True)
+    await _flush(hass)
+    assert not _posts(aioclient_mock)
+
+
+@pytest.mark.parametrize("field", ALL_FIELDS)
+def test_value_range(field):
+    limits = CONFIG_FIELDS[field]
+    validate_value(field, limits["min"])
+    validate_value(field, limits["max"])
+    for bad in (limits["min"] - limits["step"], limits["max"] + limits["step"], None, "abc"):
+        with pytest.raises(ValueError):
+            validate_value(field, bad)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), 9.99])
+async def test_bad_value_stopped_before_post(hass, aioclient_mock, setup_entry, bad):
+    """Druga kontrola: zła wartość w kolejce nie wychodzi do BMS."""
+    await _set(hass, CHARGE_CURR, 30)
+    setup_entry.runtime_data._pending_writes["chargeV"] = bad
+    await _flush(hass)
+    assert not _posts(aioclient_mock)
+    assert not setup_entry.runtime_data._pending_writes
+    assert hass.states.get(CHARGE_V).state == "3.45"
+
+
+async def test_nan_in_bms_config_stops_write(hass, aioclient_mock, setup_entry):
+    serve(aioclient_mock, config={**CONFIG, "dischCurr": "nan"})
+    await _set(hass, CHARGE_V, 3.47)
+    await _flush(hass)
+    assert not _posts(aioclient_mock)
